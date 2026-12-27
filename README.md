@@ -8,6 +8,17 @@ Pick files or folders in the list, review them, then move them to the Trash or
 Recycle Bin. Stana never deletes anything permanently, and refuses paths the
 system or your account needs (see `protect.rs`).
 
+## Install
+
+Download the `.dmg` (Apple silicon) or the `-setup.exe` (Windows) from the
+[releases](https://github.com/cedric-uden/stana/releases).
+
+Neither is signed with a paid certificate, so the system warns when you first open it:
+
+- **macOS:** try to open Stana once, then go to System Settings › Privacy & Security
+  and choose "Open Anyway".
+- **Windows:** choose "More info", then "Run anyway".
+
 ## Develop
 
 Needs Rust, Node and pnpm, plus the Xcode Command Line Tools on macOS or the

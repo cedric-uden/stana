@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -53,3 +54,22 @@ jobs:
           path: src-tauri/target/release/bundle/${{ matrix.bundle }}/*
           if-no-files-found: error
           retention-days: 14
+
+  # A tag like v1.0.0 prepares a release with both installers. It stays a draft until someone publishes it.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh run download ${{ github.run_id }} --dir files
+      - name: Check that the installers carry the version of the tag
+        run: ls files/stana-macOS/Stana_"${GITHUB_REF_NAME#v}"_*.dmg files/stana-Windows/Stana_"${GITHUB_REF_NAME#v}"_*.exe
+      - run: >
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes
+          --title "Stana ${GITHUB_REF_NAME#v}" files/stana-macOS/*.dmg files/stana-Windows/*.exe
