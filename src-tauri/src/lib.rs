@@ -1,6 +1,7 @@
 pub mod cleanup;
 pub mod platform;
 mod protect;
+mod saved;
 pub mod scan;
 pub mod search;
 mod trash_bin;
@@ -8,13 +9,14 @@ pub mod tree;
 
 use cleanup::Group;
 use platform::{Preview, Volume};
+use saved::{Info, Scan};
 use scan::Progress;
 use search::{Match, Matches};
-use serde::Serialize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock};
-use tauri::{State, async_runtime::spawn_blocking, ipc::Channel};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager, State, async_runtime::spawn_blocking, ipc::Channel};
 use trash_bin::{Request, TrashReport};
 use tree::{Tree, View};
 
@@ -22,26 +24,38 @@ const RINGS: u8 = 6;
 /// About half a degree, the thinnest arc still worth drawing.
 const MIN_SHARE: f64 = 0.0015;
 
+/// In the cache folder, because it can be made again and does not belong in backups.
+const SAVED: &str = "last-scan";
+
 #[derive(Default)]
 struct AppState {
     /// Cancel flag of the most recent scan.
     cancel: Mutex<Arc<AtomicBool>>,
-    tree: Arc<RwLock<Option<Tree>>>,
+    scan: Arc<RwLock<Option<Scan>>>,
+    /// Held while the scan is written to its file.
+    saving: Arc<Mutex<()>>,
 }
 
 const NO_SCAN: &str = "Nothing has been scanned yet";
 
 impl AppState {
     fn read<T>(&self, query: impl FnOnce(&Tree) -> Option<T>) -> Result<T, String> {
-        let tree = self.tree.read().unwrap();
-        query(tree.as_ref().ok_or(NO_SCAN)?).ok_or_else(|| "This item is no longer there".into())
+        let scan = self.scan.read().unwrap();
+        query(&scan.as_ref().ok_or(NO_SCAN)?.tree).ok_or_else(|| "This item is no longer there".into())
     }
-}
 
-#[derive(Serialize)]
-struct Summary {
-    size: u64,
-    unreadable: u64,
+    /// Saves the scan in the background. Failing only means that Stana opens without it.
+    fn save(&self, app: &AppHandle) {
+        let (scan, saving) = (self.scan.clone(), self.saving.clone());
+        let Ok(folder) = app.path().app_cache_dir() else { return };
+        spawn_blocking(move || {
+            let _one_at_a_time = saving.lock().unwrap();
+            let data = scan.read().unwrap().as_ref().and_then(saved::encode);
+            if let Some(Err(e)) = data.map(|data| saved::write(&folder.join(SAVED), &data)) {
+                eprintln!("could not save the scan: {e}");
+            }
+        });
+    }
 }
 
 #[tauri::command]
@@ -52,16 +66,17 @@ async fn list_volumes() -> Result<Vec<Volume>, String> {
 /// Resolves to `null` when the scan is cancelled.
 #[tauri::command]
 async fn start_scan(
-    path: String,
-    name: String,
+    volume: Volume,
     on_progress: Channel<Progress>,
+    app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<Option<Summary>, String> {
+) -> Result<Option<Info>, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     std::mem::replace(&mut *state.cancel.lock().unwrap(), cancel.clone()).store(true, Relaxed);
-    *state.tree.write().unwrap() = None;
+    *state.scan.write().unwrap() = None;
 
     let flag = cancel.clone();
+    let (path, name) = (volume.mount.clone(), volume.name.clone());
     let outcome = spawn_blocking(move || {
         scan::scan(Path::new(&path), &name, &flag, |p| {
             // Fails only when the window is gone.
@@ -72,13 +87,42 @@ async fn start_scan(
     .map_err(|e| e.to_string())??;
 
     let Some(outcome) = outcome else { return Ok(None) };
-    let mut slot = state.tree.write().unwrap();
-    if cancel.load(Relaxed) {
-        return Ok(None);
+    let scanned_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
+    let info = Info { volume, size: outcome.tree.size(), unreadable: outcome.unreadable, scanned_at };
+    {
+        let mut slot = state.scan.write().unwrap();
+        if cancel.load(Relaxed) {
+            return Ok(None);
+        }
+        *slot = Some(Scan { info: info.clone(), tree: outcome.tree });
     }
-    let summary = Summary { size: outcome.tree.size(), unreadable: outcome.unreadable };
-    *slot = Some(outcome.tree);
-    Ok(Some(summary))
+    state.save(&app);
+    Ok(Some(info))
+}
+
+/// Brings back the last scan, unless its disk is not connected.
+#[tauri::command]
+async fn restore_scan(app: AppHandle, state: State<'_, AppState>) -> Result<Option<Info>, String> {
+    let slot = state.scan.clone();
+    let folder = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    spawn_blocking(move || {
+        // Still there when only the page was loaded again.
+        if let Some(scan) = &*slot.read().unwrap() {
+            return Ok(Some(scan.info.clone()));
+        }
+        let Some(scan) = saved::read(&folder.join(SAVED)) else { return Ok(None) };
+        // Disk ids change between restarts, so they say nothing here.
+        let known = &scan.info.volume;
+        let same = |v: &Volume| (&v.mount, &v.name, v.total) == (&known.mount, &known.name, known.total);
+        if !platform::list_volumes()?.iter().any(same) {
+            return Ok(None);
+        }
+        let info = scan.info.clone();
+        *slot.write().unwrap() = Some(scan);
+        Ok(Some(info))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -145,15 +189,23 @@ fn quick_look(
 
 /// Moves reviewed items to the trash. Nothing is ever deleted permanently here.
 #[tauri::command]
-async fn move_to_trash(items: Vec<Request>, state: State<'_, AppState>) -> Result<TrashReport, String> {
-    let tree = state.tree.clone();
-    spawn_blocking(move || {
+async fn move_to_trash(
+    items: Vec<Request>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TrashReport, String> {
+    let scan = state.scan.clone();
+    let report = spawn_blocking(move || {
         // Held throughout, so the ids cannot start to mean something else.
-        let mut tree = tree.write().unwrap();
-        Ok(trash_bin::move_to_trash(tree.as_mut().ok_or(NO_SCAN)?, &items))
+        let mut scan = scan.write().unwrap();
+        Ok::<_, String>(trash_bin::move_to_trash(&mut scan.as_mut().ok_or(NO_SCAN)?.tree, &items))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    if !report.trashed.is_empty() {
+        state.save(&app);
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -177,6 +229,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_volumes,
             start_scan,
+            restore_scan,
             cancel_scan,
             get_view,
             search,

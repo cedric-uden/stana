@@ -88,8 +88,12 @@ export interface TrashReport {
 }
 
 export interface Summary {
+  /** As it was at the time of the scan. */
+  volume: Volume;
   size: number;
   unreadable: number;
+  /** In milliseconds since 1970. */
+  scannedAt: number;
 }
 
 export const listVolumes = () => invoke<Volume[]>("list_volumes");
@@ -113,11 +117,13 @@ export const openTrash = () => invoke<void>("open_trash");
 export const hasFullAccess = () => invoke<boolean>("has_full_access");
 export const openAccessSettings = () => invoke<void>("open_access_settings");
 
+/** Brings back the last scan. Resolves to null if there is none, or its disk is not connected. */
+export const restoreScan = () => invoke<Summary | null>("restore_scan");
+
 /** Resolves to null when cancelled. */
 export function startScan(volume: Volume, onProgress: (p: Progress) => void) {
   return invoke<Summary | null>("start_scan", {
-    path: volume.mount,
-    name: volume.name,
+    volume,
     onProgress: new Channel<Progress>(onProgress),
   });
 }

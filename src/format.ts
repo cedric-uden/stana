@@ -34,3 +34,7 @@ export function ago(time: number): string {
   if (days < 730) return `${count(Math.floor(days / 30.4), "month")} ago`;
   return `${count(Math.floor(days / 365), "year")} ago`;
 }
+
+/** For example "27 Dec 2026, 14:05", the way the system writes it. */
+export const dateTime = (time: number) =>
+  new Date(time).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

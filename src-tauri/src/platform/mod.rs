@@ -28,7 +28,7 @@ pub enum Preview {
     Close,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Volume {
     pub name: String,

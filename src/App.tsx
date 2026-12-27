@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as api from "./api";
 import type { Child, Match, Progress, Suggestion, Summary, Topic, View, Volume } from "./api";
-import { ago, bytes, count, percent, shortPath } from "./format";
+import { ago, bytes, count, dateTime, percent, shortPath } from "./format";
 import { showMenu } from "./menu";
 import { useMenuBar } from "./menuBar";
 import { palettes, type Palette } from "./palette";
@@ -13,9 +13,10 @@ import { useCleanup } from "./useCleanup";
 import { useSearch } from "./useSearch";
 
 type Screen =
+  | { kind: "opening" }
   | { kind: "volumes" }
   | { kind: "scanning"; volume: Volume; progress: Progress }
-  | { kind: "result"; volume: Volume; summary: Summary; view: View; trail: Trail };
+  | { kind: "result"; summary: Summary; restored: boolean; view: View; trail: Trail };
 
 /** Folders visited since the scan, like the history of a browser tab. */
 interface Trail {
@@ -36,7 +37,7 @@ function usePalette(): Palette {
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>({ kind: "volumes" });
+  const [screen, setScreen] = useState<Screen>({ kind: "opening" });
   const [error, setError] = useState<string | null>(null);
   const palette = usePalette();
   const fail = useCallback((e: unknown) => setError(String(e)), []);
@@ -47,20 +48,40 @@ export default function App() {
   /** Runs one navigation after the other, so quick key presses all count. */
   const queue = useRef(Promise.resolve());
 
+  // Start where the last scan left off.
+  useEffect(() => {
+    const id = ++run.current;
+    const current = () => id === run.current;
+    async function restore() {
+      const summary = await api.restoreScan();
+      const view = summary && (await api.getView(0));
+      if (!current()) return;
+      setScreen(view ? { kind: "result", summary, restored: true, view, trail: START } : { kind: "volumes" });
+    }
+    restore().catch((e) => {
+      if (!current()) return;
+      fail(e);
+      setScreen({ kind: "volumes" });
+    });
+  }, [fail]);
+
   async function scan(volume: Volume) {
     const id = ++run.current;
     const current = () => id === run.current;
     setError(null);
     setScreen({ kind: "scanning", volume, progress: { files: 0, bytes: 0 } });
     try {
-      const summary = await api.startScan(volume, (progress) => {
+      // The free space may be from long ago.
+      const now = (await api.listVolumes()).find((v) => v.mount === volume.mount);
+      if (!current()) return;
+      const summary = await api.startScan(now ?? volume, (progress) => {
         if (current()) setScreen((s) => (s.kind === "scanning" ? { ...s, progress } : s));
       });
       if (!summary || !current()) return;
       const view = await api.getView(0);
       if (!current()) return;
       trail.current = START;
-      setScreen({ kind: "result", volume, summary, view, trail: START });
+      setScreen({ kind: "result", summary, restored: false, view, trail: START });
     } catch (e) {
       if (!current()) return;
       fail(e);
@@ -137,7 +158,7 @@ export default function App() {
           onOpen={open}
           onStep={step}
           onError={fail}
-          onRescan={() => scan(screen.volume)}
+          onRescan={() => scan(screen.summary.volume)}
           onDisks={() => {
             run.current++;
             setScreen({ kind: "volumes" });
@@ -244,8 +265,9 @@ const TOPICS: Record<Topic, { title: string; note: string }> = {
 };
 
 interface ResultProps {
-  volume: Volume;
   summary: Summary;
+  /** From an earlier start of the app, so files may have changed since. */
+  restored: boolean;
   view: View;
   trail: Trail;
   palette: Palette;
@@ -257,7 +279,7 @@ interface ResultProps {
 }
 
 function Result(props: ResultProps) {
-  const { volume, summary, view, trail, palette, onOpen, onStep, onError, onRescan, onDisks } = props;
+  const { summary, restored, view, trail, palette, onOpen, onStep, onError, onRescan, onDisks } = props;
   const [hovered, setHovered] = useState<number | null>(null);
   /** The list entry the keyboard acts on. */
   const [selected, setSelected] = useState<number | null>(null);
@@ -519,6 +541,7 @@ function Result(props: ResultProps) {
     setReviewing(false);
   }
 
+  const { volume } = summary;
   const missing = volume.isSystem ? volume.total - volume.free - summary.size : 0;
 
   const row = (c: Match | Suggestion) => (
@@ -698,8 +721,14 @@ function Result(props: ResultProps) {
             <button onClick={() => api.openTrash().catch(onError)}>Open {TRASH}</button>
           </div>
         )}
-        {(summary.unreadable > 0 || missing > 1e9) && (
+        {(restored || summary.unreadable > 0 || missing > 1e9) && (
           <footer className="muted">
+            {restored && (
+              <p>
+                Scanned {dateTime(summary.scannedAt)}. Files may have changed since.{" "}
+                <button onClick={onRescan}>Scan again</button>
+              </p>
+            )}
             {summary.unreadable > 0 && <p>{count(summary.unreadable, "folder")} could not be read.</p>}
             {missing > 1e9 && (
               <p>

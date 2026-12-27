@@ -21,17 +21,17 @@ pub enum Kind {
     Removed,
 }
 
-struct Node {
+pub(crate) struct Node {
     /// Allocated bytes, including all descendants once `finish` has run.
-    size: u64,
-    name_offset: u64,
-    parent: u32,
-    first_child: u32,
-    child_count: u32,
+    pub size: u64,
+    pub name_offset: u64,
+    pub parent: u32,
+    pub first_child: u32,
+    pub child_count: u32,
     /// Files below this node (1 for a file itself).
-    files: u32,
-    name_len: u16,
-    kind: Kind,
+    pub files: u32,
+    pub name_len: u16,
+    pub kind: Kind,
 }
 
 pub struct Entry<'a> {
@@ -42,9 +42,10 @@ pub struct Entry<'a> {
 
 /// Children of a node are contiguous, and always stored after their parent.
 pub struct Tree {
-    root_path: PathBuf,
-    nodes: Vec<Node>,
-    names: String,
+    pub(crate) root_path: PathBuf,
+    pub(crate) nodes: Vec<Node>,
+    /// The names of all nodes, in the same order.
+    pub(crate) names: String,
 }
 
 #[derive(Serialize, Debug)]
@@ -141,6 +142,9 @@ impl Tree {
         for i in (1..self.nodes.len()).rev() {
             let (size, files, parent) = {
                 let n = &self.nodes[i];
+                if n.kind == Kind::Removed {
+                    continue;
+                }
                 (n.size, n.files, n.parent as usize)
             };
             self.nodes[parent].size += size;
