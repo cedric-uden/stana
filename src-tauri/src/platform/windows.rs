@@ -279,8 +279,10 @@ impl Scope {
             let info = unsafe { entry.as_ptr().cast::<FILE_ID_BOTH_DIR_INFO>().read_unaligned() };
             let start = offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
             let units: Vec<u16> = entry[start..start + info.FileNameLength as usize]
-                .chunks_exact(2)
-                .map(|c| u16::from_ne_bytes([c[0], c[1]]))
+                .as_chunks()
+                .0
+                .iter()
+                .map(|&unit| u16::from_ne_bytes(unit))
                 .collect();
             let name = String::from_utf16_lossy(&units);
             if name != "." && name != ".." {
