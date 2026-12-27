@@ -1,0 +1,37 @@
+[package]
+name = "stana"
+version = "0.1.0"
+description = "Storage analyzer for macOS and Windows"
+edition = "2024"
+default-run = "stana"
+
+[lib]
+# The `_lib` suffix keeps the library and binary names from colliding on Windows.
+name = "stana_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+rayon = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+plist = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+# The scanner is painfully slow unoptimized, so optimize it in dev builds too.
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

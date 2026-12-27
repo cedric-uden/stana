@@ -1,0 +1,73 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+
+export interface Volume {
+  name: string;
+  mount: string;
+  fileSystem: string;
+  total: number;
+  free: number;
+  isSystem: boolean;
+  diskId: string;
+  diskName: string;
+  diskSize: number;
+  internal: boolean;
+}
+
+export interface Arc {
+  /** null for the "smaller items" group */
+  id: number | null;
+  name: string;
+  size: number;
+  depth: number;
+  /** fractions of the full circle */
+  start: number;
+  end: number;
+  branch: number | null;
+  isDir: boolean;
+}
+
+export interface Child {
+  id: number;
+  name: string;
+  size: number;
+  files: number;
+  branch: number | null;
+  isDir: boolean;
+}
+
+export interface View {
+  id: number;
+  size: number;
+  files: number;
+  path: { id: number; name: string }[];
+  arcs: Arc[];
+  children: Child[];
+  unlistedCount: number;
+  unlistedSize: number;
+}
+
+export interface Progress {
+  files: number;
+  bytes: number;
+}
+
+export interface Summary {
+  size: number;
+  unreadable: number;
+}
+
+export const listVolumes = () => invoke<Volume[]>("list_volumes");
+export const cancelScan = () => invoke<void>("cancel_scan");
+export const getView = (id: number) => invoke<View>("get_view", { id });
+export const reveal = (id: number) => invoke<void>("reveal", { id });
+export const hasFullAccess = () => invoke<boolean>("has_full_access");
+export const openAccessSettings = () => invoke<void>("open_access_settings");
+
+/** Resolves to null when cancelled. */
+export function startScan(volume: Volume, onProgress: (p: Progress) => void) {
+  return invoke<Summary | null>("start_scan", {
+    path: volume.mount,
+    name: volume.name,
+    onProgress: new Channel<Progress>(onProgress),
+  });
+}
