@@ -208,6 +208,24 @@ impl Tree {
         self.nodes[id as usize].kind = Kind::Removed;
     }
 
+    pub fn parent(&self, id: u32) -> Option<u32> {
+        (id != ROOT).then(|| self.nodes[id as usize].parent)
+    }
+
+    /// Follows `names` down from `folder`. Like both systems, it ignores case.
+    pub fn descend<'a>(&self, folder: u32, names: impl IntoIterator<Item = &'a str>) -> Option<u32> {
+        names.into_iter().try_fold(folder, |id, name| {
+            let n = &self.nodes[id as usize];
+            (n.first_child..n.first_child + n.child_count)
+                .find(|&i| self.kind(i) != Kind::Removed && self.name(i).eq_ignore_ascii_case(name))
+        })
+    }
+
+    pub fn find(&self, path: &Path) -> Option<u32> {
+        let names: Option<Vec<&str>> = path.strip_prefix(&self.root_path).ok()?.iter().map(|n| n.to_str()).collect();
+        self.descend(ROOT, names?)
+    }
+
     /// Everything inside `folder` that still exists, at any depth.
     pub fn below(&self, folder: u32) -> impl Iterator<Item = u32> {
         let mut inside = vec![false; self.nodes.len()];

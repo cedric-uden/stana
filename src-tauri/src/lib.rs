@@ -1,3 +1,4 @@
+pub mod cleanup;
 pub mod platform;
 mod protect;
 pub mod scan;
@@ -5,6 +6,7 @@ pub mod search;
 mod trash_bin;
 pub mod tree;
 
+use cleanup::Group;
 use platform::{Preview, Volume};
 use scan::Progress;
 use search::Matches;
@@ -99,6 +101,13 @@ async fn search(
     state.read(|tree| search::search(tree, folder, &query, files_only))
 }
 
+/// `chart` is the folder the chart shows, for the colors.
+#[tauri::command]
+async fn suggest_cleanup(chart: u32, state: State<'_, AppState>) -> Result<Vec<Group>, String> {
+    let home = std::env::home_dir();
+    state.read(|tree| cleanup::suggest(tree, home.as_deref(), chart))
+}
+
 #[tauri::command]
 async fn reveal(id: u32, state: State<'_, AppState>) -> Result<(), String> {
     let path = state.read(|tree| tree.path(id))?;
@@ -154,6 +163,7 @@ pub fn run() {
             cancel_scan,
             get_view,
             search,
+            suggest_cleanup,
             reveal,
             quick_look,
             move_to_trash,

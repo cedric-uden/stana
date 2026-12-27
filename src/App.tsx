@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as api from "./api";
-import type { Child, Match, Progress, Summary, View, Volume } from "./api";
-import { bytes, count, percent, shortPath } from "./format";
+import type { Child, Match, Progress, Suggestion, Summary, Topic, View, Volume } from "./api";
+import { ago, bytes, count, percent, shortPath } from "./format";
 import { palettes, type Palette } from "./palette";
 import Review, { toggle, toPick, total, type Pick } from "./Review";
 import Sunburst from "./Sunburst";
 import { commandFor, FILE_MANAGER, KEYS, MAC, SEPARATOR, TRASH, type Command } from "./system";
 import Toolbar from "./Toolbar";
+import { useCleanup } from "./useCleanup";
 import { useSearch } from "./useSearch";
 
 type Screen =
@@ -224,7 +225,21 @@ function Scanning({ volume, progress, onCancel }: { volume: Volume; progress: Pr
   );
 }
 
-type Mode = "contents" | "largest";
+type Mode = "contents" | "largest" | "cleanup";
+
+const TOPICS: Record<Topic, { title: string; note: string }> = {
+  projects: {
+    title: "Project folders",
+    note: "Installed packages and build results. Your project's tools create them again, which can take a while.",
+  },
+  packages: { title: "Package downloads", note: "Kept by package managers, and downloaded again when needed." },
+  xcode: { title: "Xcode", note: "Build results and device files. Xcode creates them again." },
+  caches: {
+    title: "App caches",
+    note: "Apps create them again, and may start slower once. Quit an app before you clear its cache.",
+  },
+  installers: { title: "Installers", note: "In your Downloads folder. No longer needed once the app is installed." },
+};
 
 interface ResultProps {
   volume: Volume;
@@ -250,6 +265,7 @@ function Result(props: ResultProps) {
   const [mode, setMode] = useState<Mode>("contents");
   const largest = mode === "largest";
   const results = useSearch(view, query.trim(), largest, onError);
+  const groups = useCleanup(view, mode === "cleanup", onError);
   const shown = useRef(view);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [reviewing, setReviewing] = useState(false);
@@ -262,10 +278,12 @@ function Result(props: ResultProps) {
   useEffect(() => setHovered(null), [view]);
 
   const parents = view.path.map((c) => c.id);
-  const items: Match[] = results?.items ?? view.children.map((c) => ({ ...c, parents, location: "" }));
-  const listKey = results?.key ?? String(view.id);
+  const contents = () => view.children.map((c) => ({ ...c, parents, location: "" }));
+  const items: (Match | Suggestion)[] =
+    mode === "cleanup" ? (groups?.flatMap((g) => g.items) ?? []) : (results?.items ?? contents());
+  const listKey = mode === "cleanup" ? mode : (results?.key ?? String(view.id));
   /** Entries from anywhere below, instead of the contents of this folder. */
-  const scattered = results !== null;
+  const scattered = mode === "cleanup" || results !== null;
   const current = items.find((c) => c.id === selected);
 
   // Select the folder we came out of, or stay on the same entry if it is still listed.
@@ -321,6 +339,12 @@ function Result(props: ResultProps) {
   }
 
   const isPicked = (child: Match) => picks.some((p) => p.id === child.id);
+  const allPicked = (group: Match[]) => group.every((c) => isPicked(c) || blocked(c));
+
+  function pickAll(group: Match[]) {
+    const change = allPicked(group) ? group.filter(isPicked) : group.filter((c) => !isPicked(c) && !blocked(c));
+    setPicks(change.reduce((all, c) => toggle(all, toPick(c, c.parents)), picks));
+  }
 
   /** The slice of an entry, or of the closest folder around it that has one. */
   function slice(child: Match) {
@@ -438,7 +462,7 @@ function Result(props: ResultProps) {
 
   const missing = volume.isSystem ? volume.total - volume.free - summary.size : 0;
 
-  const row = (c: Match) => (
+  const row = (c: Match | Suggestion) => (
     <li
       key={c.id}
       className={c.id === selected ? "selected" : !scattered && c.id === hovered ? "hovered" : undefined}
@@ -457,6 +481,9 @@ function Result(props: ResultProps) {
           {c.name}
           {c.isDir && <span className="muted"> ›</span>}
           {c.location && <span className="muted location">{shortPath(c.location, SEPARATOR)}</span>}
+          {"lastUsed" in c && c.lastUsed !== null && (
+            <span className="muted location">Changed {ago(c.lastUsed)}</span>
+          )}
         </span>
         {!scattered && <span className="muted share">{percent(view.size ? c.size / view.size : 0)}</span>}
         <span className="size">{bytes(c.size)}</span>
@@ -495,9 +522,11 @@ function Result(props: ResultProps) {
       <Sunburst view={view} palette={palette} hovered={hovered ?? (current ? slice(current) : null)} onHover={setHovered} onOpen={onOpen} onUp={goUp} />
       <aside>
         <h2>
-          {view.path.at(-1)!.name}
+          {mode === "cleanup" ? "Suggestions for this scan" : view.path.at(-1)!.name}
           <span>
-            {bytes(view.size)}, {count(view.files, "file")}
+            {mode === "cleanup"
+              ? groups && bytes(groups.reduce((sum, g) => sum + g.size, 0))
+              : `${bytes(view.size)}, ${count(view.files, "file")}`}
           </span>
         </h2>
         <div className="search">
@@ -512,7 +541,11 @@ function Result(props: ResultProps) {
             autoCorrect="off"
             autoCapitalize="off"
             spellCheck={false}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              // Suggestions are not searched, so typing leaves them.
+              if (mode === "cleanup") setMode("contents");
+            }}
             onFocus={() => setSelected(null)}
           />
           <div className="modes" role="group" aria-label="What to list">
@@ -526,8 +559,21 @@ function Result(props: ResultProps) {
             >
               Largest files
             </button>
+            <button
+              aria-pressed={mode === "cleanup"}
+              title="Spots in the whole scan that are safe to clear"
+              onClick={() => {
+                setQuery("");
+                setMode("cleanup");
+              }}
+            >
+              Clean up
+            </button>
           </div>
         </div>
+        {mode === "cleanup" && (!groups || groups.length === 0) && (
+          <p className="muted">{groups ? "Nothing worth clearing was found." : "Looking for suggestions…"}</p>
+        )}
         {results?.total === 0 && (
           <p className="muted">
             {results.query ? `No ${largest ? "file" : "name"} in here matches “${results.query}”.` : "No files in here."}
@@ -535,7 +581,24 @@ function Result(props: ResultProps) {
         )}
         {!scattered && view.children.length === 0 && view.unlistedCount === 0 && <p className="muted">Nothing readable in here.</p>}
         <ul key={listKey} ref={list}>
-          {items.map(row)}
+          {mode === "cleanup"
+            ? groups?.map((g) => (
+                <Fragment key={g.topic}>
+                  <li className="group">
+                    <div>
+                      <strong>{TOPICS[g.topic].title}</strong>
+                      <span className="size">{bytes(g.size)}</span>
+                    </div>
+                    <p className="muted">{TOPICS[g.topic].note}</p>
+                    <button onClick={() => pickAll(g.items)}>{allPicked(g.items) ? "Unpick all" : "Pick all"}</button>
+                  </li>
+                  {g.items.map(row)}
+                  {g.total > g.items.length && (
+                    <li className="unlisted muted">And {count(g.total - g.items.length, "smaller one")}</li>
+                  )}
+                </Fragment>
+              ))
+            : items.map(row)}
           {results && results.total > items.length && (
             <li className="unlisted muted">And {count(results.total - items.length, "smaller one")}</li>
           )}

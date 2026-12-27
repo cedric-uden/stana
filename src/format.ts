@@ -25,3 +25,12 @@ export function shortPath(path: string, separator: string, max = 30): string {
   while (from < folders.length - 1 && folders.slice(from).join(separator).length > max) from++;
   return (from > 0 ? `…${separator}` : "") + folders.slice(from).join(separator);
 }
+
+/** For example "today" or "5 months ago". */
+export function ago(time: number): string {
+  const days = Math.max(0, Math.floor((Date.now() - time) / 86_400_000));
+  if (days === 0) return "today";
+  if (days < 60) return `${count(days, "day")} ago`;
+  if (days < 730) return `${count(Math.floor(days / 30.4), "month")} ago`;
+  return `${count(Math.floor(days / 365), "year")} ago`;
+}

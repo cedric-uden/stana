@@ -408,7 +408,7 @@ aside h2 span {
 
 .modes {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   padding: 2px;
   border-radius: 8px;
   background: var(--hover);
@@ -460,10 +460,39 @@ li.selected {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
+.group {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 10px 8px 8px;
+}
+
+.group:not(:first-child) {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.group div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.group p {
+  font-size: 12px;
+}
+
 li button,
 li button:hover:enabled {
   border: 0;
   background: none;
+}
+
+.group button,
+.group button:hover:enabled {
+  align-self: start;
+  padding: 0;
+  color: var(--action);
 }
 
 .entry {

@@ -62,6 +62,21 @@ export interface Matches {
   total: number;
 }
 
+export type Topic = "projects" | "packages" | "xcode" | "caches" | "installers";
+
+export interface Suggestion extends Match {
+  /** When something in the project last changed, in milliseconds since 1970. */
+  lastUsed: number | null;
+}
+
+export interface Group {
+  topic: Topic;
+  /** Of all items, including those not listed. */
+  size: number;
+  total: number;
+  items: Suggestion[];
+}
+
 export interface Progress {
   files: number;
   bytes: number;
@@ -83,6 +98,8 @@ export const getView = (id: number) => invoke<View>("get_view", { id });
 /** An empty query matches every name. */
 export const search = (folder: number, query: string, filesOnly: boolean) =>
   invoke<Matches>("search", { folder, query, filesOnly });
+/** Spots in the whole scan that are safe to clear. `chart` is the folder the chart shows. */
+export const suggestCleanup = (chart: number) => invoke<Group[]>("suggest_cleanup", { chart });
 export const reveal = (id: number) => invoke<void>("reveal", { id });
 /** Previews an item with Quick Look, on macOS only. Closing returns whether it was open. */
 export const quickLook = (action: "toggle" | "update" | "close", id: number | null = null) =>
