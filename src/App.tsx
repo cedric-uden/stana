@@ -5,12 +5,20 @@ import { bytes, count, percent } from "./format";
 import { palettes, type Palette } from "./palette";
 import Review, { toggle, toPick, total, type Pick } from "./Review";
 import Sunburst from "./Sunburst";
-import { FILE_MANAGER, TRASH } from "./system";
+import { commandFor, FILE_MANAGER, MAC, TRASH } from "./system";
+import Toolbar from "./Toolbar";
 
 type Screen =
   | { kind: "volumes" }
   | { kind: "scanning"; volume: Volume; progress: Progress }
-  | { kind: "result"; volume: Volume; summary: Summary; view: View };
+  | { kind: "result"; volume: Volume; summary: Summary; view: View; trail: Trail };
+
+/** Folders visited since the scan, like the history of a browser tab. */
+interface Trail {
+  ids: number[];
+  at: number;
+}
+const START: Trail = { ids: [0], at: 0 };
 
 function usePalette(): Palette {
   const [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
@@ -31,6 +39,9 @@ export default function App() {
 
   /** Bumped to make a running scan's late results irrelevant. */
   const run = useRef(0);
+  const trail = useRef(START);
+  /** Runs one navigation after the other, so quick key presses all count. */
+  const queue = useRef(Promise.resolve());
 
   async function scan(volume: Volume) {
     const id = ++run.current;
@@ -43,7 +54,9 @@ export default function App() {
       });
       if (!summary || !current()) return;
       const view = await api.getView(0);
-      if (current()) setScreen({ kind: "result", volume, summary, view });
+      if (!current()) return;
+      trail.current = START;
+      setScreen({ kind: "result", volume, summary, view, trail: START });
     } catch (e) {
       if (!current()) return;
       fail(e);
@@ -58,16 +71,48 @@ export default function App() {
     api.cancelScan().catch(fail);
   }
 
-  const open = useCallback(
-    async (id: number) => {
-      try {
-        const view = await api.getView(id);
-        setScreen((s) => (s.kind === "result" ? { ...s, view } : s));
-      } catch (e) {
-        fail(e);
-      }
+  const navigate = useCallback(
+    (load: (trail: Trail) => Promise<{ view: View; trail: Trail }>) => {
+      const id = run.current;
+      queue.current = queue.current.then(async () => {
+        if (id !== run.current) return;
+        try {
+          const next = await load(trail.current);
+          if (id !== run.current) return;
+          trail.current = next.trail;
+          setScreen((s) => (s.kind === "result" ? { ...s, ...next } : s));
+        } catch (e) {
+          if (id === run.current) fail(e);
+        }
+      });
     },
     [fail],
+  );
+
+  const open = useCallback(
+    (id: number) =>
+      navigate(async ({ ids, at }) => {
+        const view = await api.getView(id);
+        if (id === ids[at]) return { view, trail: { ids, at } };
+        return { view, trail: { ids: [...ids.slice(0, at + 1), id], at: at + 1 } };
+      }),
+    [navigate],
+  );
+
+  /** Goes one step along the trail, dropping folders that were trashed since. */
+  const step = useCallback(
+    (by: 1 | -1) =>
+      navigate(async ({ ids, at }) => {
+        const left = [...ids];
+        while (left[at + by] !== undefined) {
+          const view = await api.getView(left[at + by]).catch(() => null);
+          if (view) return { view, trail: { ids: left, at: at + by } };
+          left.splice(at + by, 1);
+          if (by < 0) at--;
+        }
+        return { view: await api.getView(left[at]), trail: { ids: left, at } };
+      }),
+    [navigate],
   );
 
   return (
@@ -78,6 +123,7 @@ export default function App() {
           <button onClick={() => setError(null)}>Dismiss</button>
         </div>
       )}
+      {MAC && screen.kind !== "result" && <div className="titlebar" data-tauri-drag-region />}
       {screen.kind === "volumes" && <Volumes onScan={scan} onError={fail} />}
       {screen.kind === "scanning" && <Scanning {...screen} onCancel={cancel} />}
       {screen.kind === "result" && (
@@ -85,9 +131,13 @@ export default function App() {
           {...screen}
           palette={palette}
           onOpen={open}
+          onStep={step}
           onError={fail}
           onRescan={() => scan(screen.volume)}
-          onDisks={() => setScreen({ kind: "volumes" })}
+          onDisks={() => {
+            run.current++;
+            setScreen({ kind: "volumes" });
+          }}
         />
       )}
     </>
@@ -177,14 +227,17 @@ interface ResultProps {
   volume: Volume;
   summary: Summary;
   view: View;
+  trail: Trail;
   palette: Palette;
   onOpen(id: number): void;
+  onStep(by: 1 | -1): void;
   onError(e: unknown): void;
   onRescan(): void;
   onDisks(): void;
 }
 
-function Result({ volume, summary, view, palette, onOpen, onError, onRescan, onDisks }: ResultProps) {
+function Result(props: ResultProps) {
+  const { volume, summary, view, trail, palette, onOpen, onStep, onError, onRescan, onDisks } = props;
   const [hovered, setHovered] = useState<number | null>(null);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [reviewing, setReviewing] = useState(false);
@@ -199,11 +252,27 @@ function Result({ volume, summary, view, palette, onOpen, onError, onRescan, onD
   useEffect(() => {
     if (reviewing) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" || e.key === "Backspace") goUp();
+      const command = commandFor(e);
+      if (!command) return;
+      e.preventDefault();
+      if (command === "up") goUp();
+      else if (command === "back") onStep(-1);
+      else if (command === "forward") onStep(1);
+      else if (!e.repeat) onRescan();
+    };
+    // The side buttons of a mouse.
+    const onMouse = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      onStep(e.button === 3 ? -1 : 1);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [goUp, reviewing]);
+    window.addEventListener("mouseup", onMouse);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mouseup", onMouse);
+    };
+  }, [goUp, onStep, onRescan, reviewing]);
 
   /** The picked folder that already covers this view, if any. */
   const covered = picks.find((p) => view.path.some((c) => c.id === p.id));
@@ -233,17 +302,16 @@ function Result({ volume, summary, view, palette, onOpen, onError, onRescan, onD
 
   return (
     <main className="result">
-      <header>
-        <nav aria-label="Folder path">
-          {view.path.map((c, i) => (
-            <button key={c.id} onClick={() => onOpen(c.id)} disabled={i === view.path.length - 1}>
-              {c.name}
-            </button>
-          ))}
-        </nav>
-        <button onClick={onRescan}>Scan again</button>
-        <button onClick={onDisks}>All disks</button>
-      </header>
+      <Toolbar
+        path={view.path}
+        canGoBack={trail.at > 0}
+        canGoForward={trail.at < trail.ids.length - 1}
+        onBack={() => onStep(-1)}
+        onForward={() => onStep(1)}
+        onOpen={onOpen}
+        onRescan={onRescan}
+        onDisks={onDisks}
+      />
       <Sunburst view={view} palette={palette} hovered={hovered} onHover={setHovered} onOpen={onOpen} onUp={goUp} />
       <aside>
         <h2>
