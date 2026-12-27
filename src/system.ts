@@ -35,7 +35,12 @@ export type Command =
   | "last"
   | "open"
   | "preview"
-  | "pick";
+  | "pick"
+  // Without a shortcut, only in the menu bar.
+  | "reveal"
+  | "contents"
+  | "cleanup"
+  | "disks";
 
 const PLAIN: Record<string, Command> = {
   Escape: "leave",
@@ -59,7 +64,13 @@ const GO: Record<string, Command> = {
 };
 
 /** With the main key: Command on macOS, Control on Windows. */
-const MAIN: Record<string, Command> = { r: "rescan", f: "find", l: "largest" };
+const MAIN: Record<string, Command> = {
+  r: "rescan",
+  f: "find",
+  l: "largest",
+  // Finder's other key for it.
+  ...(MAC && { y: "preview" }),
+};
 
 /** The command a key press stands for on this system, if any. */
 export function commandFor(e: KeyboardEvent): Command | undefined {

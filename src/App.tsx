@@ -3,6 +3,7 @@ import * as api from "./api";
 import type { Child, Match, Progress, Suggestion, Summary, Topic, View, Volume } from "./api";
 import { ago, bytes, count, percent, shortPath } from "./format";
 import { showMenu } from "./menu";
+import { useMenuBar } from "./menuBar";
 import { palettes, type Palette } from "./palette";
 import Review, { toggle, toPick, total, type Pick } from "./Review";
 import Sunburst from "./Sunburst";
@@ -366,13 +367,27 @@ function Result(props: ResultProps) {
     return [...child.parents, child.id].reverse().find((id) => drawn.has(id)) ?? null;
   }
 
+  function showCleanup() {
+    setQuery("");
+    setMode("cleanup");
+  }
+
   /** Returns false to leave the key press to the browser. */
-  function perform(command: Command, e: KeyboardEvent): boolean {
+  function press(command: Command, e: KeyboardEvent): boolean {
     // The search field needs most keys for itself.
     if (e.target === field.current) {
       if (command === "open") command = "next";
       if (!["next", "leave", "rescan", "find", "largest"].includes(command)) return false;
     }
+    // Enter and Space press a button that has the focus.
+    const button = document.activeElement?.closest("button");
+    if ((e.key === "Enter" || e.key === " ") && button && !button.matches(".entry")) return false;
+    const once = ["largest", "rescan", "open", "preview", "pick"].includes(command);
+    return (once && e.repeat) || perform(command);
+  }
+
+  /** Returns false if there is nothing to act on. */
+  function perform(command: Command): boolean {
     const index = items.findIndex((c) => c.id === selected);
     const child = items[index];
     const last = items.length - 1;
@@ -392,7 +407,16 @@ function Result(props: ResultProps) {
         field.current!.select();
         return true;
       case "largest":
-        if (!e.repeat) setMode(largest ? "contents" : "largest");
+        setMode(largest ? "contents" : "largest");
+        return true;
+      case "contents":
+        endSearch();
+        return true;
+      case "cleanup":
+        showCleanup();
+        return true;
+      case "disks":
+        onDisks();
         return true;
       case "back":
         onStep(-1);
@@ -401,7 +425,7 @@ function Result(props: ResultProps) {
         onStep(1);
         return true;
       case "rescan":
-        if (!e.repeat) onRescan();
+        onRescan();
         return true;
       case "next":
         select(index + 1);
@@ -416,21 +440,42 @@ function Result(props: ResultProps) {
         select(last);
         return true;
     }
-    // The rest acts on the selected entry, unless another button has the focus.
-    const button = document.activeElement?.closest("button");
-    if (!child || (button && !button.matches(".entry"))) return false;
-    if (e.repeat) return true;
+    // The rest acts on the selected entry.
+    if (!child) return false;
     if (command === "open") openItem(child);
     if (command === "preview") api.quickLook("toggle", child.id).catch(onError);
+    if (command === "reveal") api.reveal(child.id).catch(onError);
     if (command === "pick" && !blocked(child)) setPicks(toggle(picks, toPick(child, child.parents)));
     return true;
   }
 
   // Always the latest, so the listeners below need not be replaced on every change.
-  const onCommand = useRef(perform);
+  const onCommand = useRef(press);
   useLayoutEffect(() => {
-    onCommand.current = perform;
+    onCommand.current = press;
   });
+
+  const entry = current !== undefined;
+  useMenuBar(
+    reviewing
+      ? {}
+      : {
+          back: trail.at > 0,
+          forward: trail.at < trail.ids.length - 1,
+          up: parent !== undefined,
+          open: entry && leadsAway(current),
+          preview: entry,
+          reveal: entry,
+          pick: entry && !blocked(current),
+          rescan: true,
+          find: true,
+          contents: true,
+          largest: true,
+          cleanup: true,
+          disks: true,
+        },
+    perform,
+  );
 
   useEffect(() => {
     if (reviewing) return;
@@ -588,10 +633,7 @@ function Result(props: ResultProps) {
             <button
               aria-pressed={mode === "cleanup"}
               title="Spots in the whole scan that are safe to clear"
-              onClick={() => {
-                setQuery("");
-                setMode("cleanup");
-              }}
+              onClick={showCleanup}
             >
               Clean up
             </button>
