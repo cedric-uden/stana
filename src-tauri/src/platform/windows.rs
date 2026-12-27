@@ -1,4 +1,4 @@
-use super::{RawEntry, Volume};
+use super::{Preview, RawEntry, Volume};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{OsString, c_void};
@@ -8,7 +8,7 @@ use std::mem::offset_of;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use windows_sys::Win32::Foundation::ERROR_NO_MORE_FILES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -208,6 +208,11 @@ pub fn trash(path: &Path) -> Result<(), trash::Error> {
 
 pub fn open_trash() -> Result<(), String> {
     Command::new("explorer.exe").arg("shell:RecycleBinFolder").spawn().map(drop).map_err(|e| e.to_string())
+}
+
+/// Windows has no built-in counterpart, so the interface doesn't offer it.
+pub fn quick_look(_: &tauri::WebviewWindow, _: Option<PathBuf>, _: Preview) -> Result<bool, String> {
+    Ok(false)
 }
 
 // ---------------------------------------------------------------- directory reading

@@ -1,20 +1,34 @@
 //! Everything that differs per operating system. Each platform module provides
-//! `list_volumes`, `Scope`, `prepare_thread`, `trash`, `open_trash`, `has_full_access` and
-//! `open_access_settings`.
+//! `list_volumes`, `Scope`, `prepare_thread`, `trash`, `open_trash`, `quick_look`,
+//! `has_full_access` and `open_access_settings`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
+#[cfg(target_os = "macos")]
+mod quick_look;
+#[cfg(target_os = "macos")]
+pub use quick_look::quick_look;
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum Preview {
+    /// Opens the preview, or closes it when it is open.
+    Toggle,
+    /// Shows another item if the preview is open.
+    Update,
+    Close,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Volume {
     pub name: String,

@@ -10,6 +10,13 @@ const HOME_FOLDERS: [&str; 13] = [
     "OneDrive", "Pictures", "Public", "Videos",
 ];
 
+/// Folders that macOS shows as one item. An app keeps track of what is inside, so
+/// taking out single files would break it. The whole item can still go.
+const PACKAGES: [&str; 9] = [
+    ".app", ".photoslibrary", ".photolibrary", ".musiclibrary", ".tvlibrary", ".imovielibrary", ".fcpbundle", ".logicx",
+    ".band",
+];
+
 pub fn is_protected(path: &Path) -> bool {
     let mut parts = Vec::new();
     for component in path.components() {
@@ -31,6 +38,11 @@ pub fn is_protected(path: &Path) -> bool {
 fn macos(parts: &[&str]) -> bool {
     // Already in the trash.
     if parts.iter().any(|p| matches!(*p, ".Trash" | ".Trashes")) {
+        return true;
+    }
+    if let [folders @ .., _] = parts
+        && folders.iter().any(|f| PACKAGES.iter().any(|p| f.to_lowercase().ends_with(p)))
+    {
         return true;
     }
     match parts {
@@ -96,14 +108,15 @@ mod tests {
             "/Users", "/Users/me", "/Users/me/Documents", "/Users/me/Library", "/Users/me/Library/Caches",
             "/Users/me/Library/Keychains/login.keychain-db", "/Users/me/Library/Mobile Documents/com~apple~CloudDocs",
             "/Users/me/.Trash", "/Users/me/.Trash/old.zip", "/Volumes", "/Volumes/USB", "/Volumes/USB/.Trashes/501/a",
-            "/.VolumeIcon.icns",
+            "/.VolumeIcon.icns", "/Applications/Old.app/Contents/Info.plist",
+            "/Users/me/Pictures/Photos Library.photoslibrary/originals/1/a.heic",
         ] {
             assert!(macos(&split(path)), "{path} must be protected");
         }
         for path in [
             "/Applications/Old.app", "/Library/Caches/com.example", "/Users/me/Downloads/big.dmg",
             "/Users/me/Library/Caches/com.example", "/Users/me/code", "/usr/local/Cellar/old",
-            "/Volumes/USB/movie.mov", "/opt/homebrew/Cellar/old",
+            "/Volumes/USB/movie.mov", "/opt/homebrew/Cellar/old", "/Users/me/Pictures/Old.photoslibrary",
         ] {
             assert!(!macos(&split(path)), "{path} should be removable");
         }

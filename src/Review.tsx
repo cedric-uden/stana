@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Child, View } from "./api";
+import type { Child } from "./api";
 import { bytes, count } from "./format";
 import { TRASH } from "./system";
 
@@ -13,12 +13,12 @@ export interface Pick {
   parents: number[];
 }
 
-export const toPick = (child: Child, view: View): Pick => ({
+export const toPick = (child: Child, parents: number[]): Pick => ({
   id: child.id,
   name: child.name,
   path: child.path,
   size: child.size,
-  parents: view.path.map((c) => c.id),
+  parents,
 });
 
 /** Adds or removes `pick`. A folder replaces anything already picked inside it. */

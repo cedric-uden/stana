@@ -21,17 +21,17 @@ pub enum Kind {
     Removed,
 }
 
-struct Node {
+pub(crate) struct Node {
     /// Allocated bytes, including all descendants once `finish` has run.
-    size: u64,
-    name_offset: u64,
-    parent: u32,
-    first_child: u32,
-    child_count: u32,
+    pub size: u64,
+    pub name_offset: u64,
+    pub parent: u32,
+    pub first_child: u32,
+    pub child_count: u32,
     /// Files below this node (1 for a file itself).
-    files: u32,
-    name_len: u16,
-    kind: Kind,
+    pub files: u32,
+    pub name_len: u16,
+    pub kind: Kind,
 }
 
 pub struct Entry<'a> {
@@ -42,9 +42,10 @@ pub struct Entry<'a> {
 
 /// Children of a node are contiguous, and always stored after their parent.
 pub struct Tree {
-    root_path: PathBuf,
-    nodes: Vec<Node>,
-    names: String,
+    pub(crate) root_path: PathBuf,
+    pub(crate) nodes: Vec<Node>,
+    /// The names of all nodes, in the same order.
+    pub(crate) names: String,
 }
 
 #[derive(Serialize, Debug)]
@@ -141,6 +142,9 @@ impl Tree {
         for i in (1..self.nodes.len()).rev() {
             let (size, files, parent) = {
                 let n = &self.nodes[i];
+                if n.kind == Kind::Removed {
+                    continue;
+                }
                 (n.size, n.files, n.parent as usize)
             };
             self.nodes[parent].size += size;
@@ -156,14 +160,22 @@ impl Tree {
         self.nodes[0].files
     }
 
-    fn name(&self, id: u32) -> &str {
+    pub fn kind(&self, id: u32) -> Kind {
+        self.nodes[id as usize].kind
+    }
+
+    pub fn size_of(&self, id: u32) -> u64 {
+        self.nodes[id as usize].size
+    }
+
+    pub fn name(&self, id: u32) -> &str {
         let n = &self.nodes[id as usize];
         let start = n.name_offset as usize;
         &self.names[start..start + n.name_len as usize]
     }
 
     /// Ids from the root down to `id`.
-    fn ancestry(&self, mut id: u32) -> Vec<u32> {
+    pub fn ancestry(&self, mut id: u32) -> Vec<u32> {
         let mut ids = vec![id];
         while id != ROOT {
             id = self.nodes[id as usize].parent;
@@ -200,7 +212,37 @@ impl Tree {
         self.nodes[id as usize].kind = Kind::Removed;
     }
 
-    fn sorted_children(&self, id: u32) -> Vec<u32> {
+    pub fn parent(&self, id: u32) -> Option<u32> {
+        (id != ROOT).then(|| self.nodes[id as usize].parent)
+    }
+
+    /// Follows `names` down from `folder`. Like both systems, it ignores case.
+    pub fn descend<'a>(&self, folder: u32, names: impl IntoIterator<Item = &'a str>) -> Option<u32> {
+        names.into_iter().try_fold(folder, |id, name| {
+            let n = &self.nodes[id as usize];
+            (n.first_child..n.first_child + n.child_count)
+                .find(|&i| self.kind(i) != Kind::Removed && self.name(i).eq_ignore_ascii_case(name))
+        })
+    }
+
+    pub fn find(&self, path: &Path) -> Option<u32> {
+        let names: Option<Vec<&str>> = path.strip_prefix(&self.root_path).ok()?.iter().map(|n| n.to_str()).collect();
+        self.descend(ROOT, names?)
+    }
+
+    /// Everything inside `folder` that still exists, at any depth.
+    pub fn below(&self, folder: u32) -> impl Iterator<Item = u32> {
+        let mut inside = vec![false; self.nodes.len()];
+        inside[folder as usize] = true;
+        // Parents are stored before their children, so one pass is enough.
+        (folder + 1..self.nodes.len() as u32).filter(move |&id| {
+            let node = &self.nodes[id as usize];
+            inside[id as usize] = inside[node.parent as usize] && node.kind != Kind::Removed;
+            inside[id as usize]
+        })
+    }
+
+    pub fn sorted_children(&self, id: u32) -> Vec<u32> {
         let n = &self.nodes[id as usize];
         let mut ids: Vec<u32> = (n.first_child..n.first_child + n.child_count)
             .filter(|&i| self.nodes[i as usize].kind != Kind::Removed)
@@ -220,10 +262,26 @@ impl Tree {
         (ids.len() - tiny.count()).min(LISTED_CHILDREN)
     }
 
+    /// A line of a list. `rank` is the place of its slice in the chart, if it has one.
+    pub fn child(&self, id: u32, rank: Option<usize>) -> Option<Child> {
+        let path = self.path(id)?;
+        let n = &self.nodes[id as usize];
+        Some(Child {
+            id,
+            protected: is_protected(&path),
+            path,
+            name: self.name(id).to_owned(),
+            size: n.size,
+            files: n.files,
+            branch: rank.and_then(branch),
+            is_dir: n.kind == Kind::Dir,
+        })
+    }
+
     /// What the UI needs to draw `id` as the center. Entries below `min_share`
     /// of the whole circle are merged into one "smaller items" arc.
     pub fn view(&self, id: u32, rings: u8, min_share: f64) -> Option<View> {
-        let path = self.path(id)?;
+        self.path(id)?;
         let node = &self.nodes[id as usize];
         let children = self.sorted_children(id);
         let mut arcs = Vec::new();
@@ -247,20 +305,7 @@ impl Tree {
             children: children[..listed]
                 .iter()
                 .enumerate()
-                .map(|(rank, &id)| {
-                    let n = &self.nodes[id as usize];
-                    let path = path.join(self.name(id));
-                    Child {
-                        id,
-                        protected: is_protected(&path),
-                        path,
-                        name: self.name(id).to_owned(),
-                        size: n.size,
-                        files: n.files,
-                        branch: branch(rank),
-                        is_dir: n.kind == Kind::Dir,
-                    }
-                })
+                .filter_map(|(rank, &id)| self.child(id, Some(rank)))
                 .collect(),
         })
     }

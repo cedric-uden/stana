@@ -25,6 +25,7 @@ interface Props {
   onHover(id: number | null): void;
   onOpen(id: number): void;
   onUp(): void;
+  onMenu(id: number): void;
 }
 
 /** Where the zoom into `next` starts, so the clicked arc grows into the full circle. */
@@ -119,7 +120,7 @@ function draw(
   }
 }
 
-export default function Sunburst({ view, palette, hovered, onHover, onOpen, onUp }: Props) {
+export default function Sunburst({ view, palette, hovered, onHover, onOpen, onUp, onMenu }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState(0);
@@ -216,6 +217,10 @@ export default function Sunburst({ view, palette, hovered, onHover, onOpen, onUp
           onHover(null);
         }}
         onClick={click}
+        onContextMenu={(e) => {
+          const target = hit(e);
+          if (target !== "center" && target && target.id !== null) onMenu(target.id);
+        }}
       />
       <button
         className="center"
