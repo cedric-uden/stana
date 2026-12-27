@@ -16,7 +16,7 @@ Microsoft C++ Build Tools on Windows.
 ```sh
 pnpm install
 pnpm tauri dev                                  # run the app
-pnpm tauri build --bundles app                  # build Stana.app
+pnpm tauri build                                # build an installer
 cd src-tauri && cargo test                      # run the tests
 cargo run --release --example scan -- /Applications   # scan without the UI
 ```
