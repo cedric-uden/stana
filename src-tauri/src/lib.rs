@@ -9,7 +9,7 @@ pub mod tree;
 use cleanup::Group;
 use platform::{Preview, Volume};
 use scan::Progress;
-use search::Matches;
+use search::{Match, Matches};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -108,6 +108,23 @@ async fn suggest_cleanup(chart: u32, state: State<'_, AppState>) -> Result<Vec<G
     state.read(|tree| cleanup::suggest(tree, home.as_deref(), chart))
 }
 
+/// Details of any entry, such as one that only the chart shows.
+#[tauri::command]
+async fn get_item(id: u32, state: State<'_, AppState>) -> Result<Match, String> {
+    state.read(|tree| {
+        tree.path(id)?;
+        search::locate(tree, id, tree::ROOT, tree::ROOT, &tree.sorted_children(tree::ROOT))
+    })
+}
+
+#[tauri::command]
+async fn copy_path(id: u32, state: State<'_, AppState>) -> Result<(), String> {
+    let path = state.read(|tree| tree.path(id))?;
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_text(path.to_string_lossy()))
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn reveal(id: u32, state: State<'_, AppState>) -> Result<(), String> {
     let path = state.read(|tree| tree.path(id))?;
@@ -164,6 +181,8 @@ pub fn run() {
             get_view,
             search,
             suggest_cleanup,
+            get_item,
+            copy_path,
             reveal,
             quick_look,
             move_to_trash,

@@ -100,6 +100,9 @@ export const search = (folder: number, query: string, filesOnly: boolean) =>
   invoke<Matches>("search", { folder, query, filesOnly });
 /** Spots in the whole scan that are safe to clear. `chart` is the folder the chart shows. */
 export const suggestCleanup = (chart: number) => invoke<Group[]>("suggest_cleanup", { chart });
+/** Details of any entry, such as one that only the chart shows. */
+export const getItem = (id: number) => invoke<Match>("get_item", { id });
+export const copyPath = (id: number) => invoke<void>("copy_path", { id });
 export const reveal = (id: number) => invoke<void>("reveal", { id });
 /** Previews an item with Quick Look, on macOS only. Closing returns whether it was open. */
 export const quickLook = (action: "toggle" | "update" | "close", id: number | null = null) =>

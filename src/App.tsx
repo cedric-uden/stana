@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import * as api from "./api";
 import type { Child, Match, Progress, Suggestion, Summary, Topic, View, Volume } from "./api";
 import { ago, bytes, count, percent, shortPath } from "./format";
+import { showMenu } from "./menu";
 import { palettes, type Palette } from "./palette";
 import Review, { toggle, toPick, total, type Pick } from "./Review";
 import Sunburst from "./Sunburst";
@@ -323,9 +324,22 @@ function Result(props: ResultProps) {
     setMode("contents");
   }
 
+  /** Files of the listed folder are where they are; everything else can be gone to. */
+  const leadsAway = (child: Match) => child.isDir || scattered || child.parents.at(-1) !== view.id;
+
+  function openMenu(child: Match) {
+    showMenu(child, isPicked(child), Boolean(blocked(child)), {
+      open: leadsAway(child) ? () => openItem(child) : undefined,
+      preview: () => api.quickLook("toggle", child.id).catch(onError),
+      reveal: () => api.reveal(child.id).catch(onError),
+      copyPath: () => api.copyPath(child.id).catch(onError),
+      pick: () => setPicks((picks) => toggle(picks, toPick(child, child.parents))),
+    }).catch(onError);
+  }
+
   /** Opens a folder, or the folder around a file that was found. */
   function openItem(child: Match) {
-    if (!child.isDir && !scattered) return;
+    if (!leadsAway(child)) return;
     endSearch();
     setSelected(child.id);
     onOpen(child.isDir ? child.id : child.parents.at(-1)!);
@@ -468,6 +482,10 @@ function Result(props: ResultProps) {
       className={c.id === selected ? "selected" : !scattered && c.id === hovered ? "hovered" : undefined}
       onMouseEnter={() => setHovered(slice(c))}
       onMouseLeave={() => setHovered(null)}
+      onContextMenu={() => {
+        setSelected(c.id);
+        openMenu(c);
+      }}
     >
       <button
         className={scattered ? "entry found" : "entry"}
@@ -519,7 +537,15 @@ function Result(props: ResultProps) {
         onRescan={onRescan}
         onDisks={onDisks}
       />
-      <Sunburst view={view} palette={palette} hovered={hovered ?? (current ? slice(current) : null)} onHover={setHovered} onOpen={onOpen} onUp={goUp} />
+      <Sunburst
+        view={view}
+        palette={palette}
+        hovered={hovered ?? (current ? slice(current) : null)}
+        onHover={setHovered}
+        onOpen={onOpen}
+        onUp={goUp}
+        onMenu={(id) => api.getItem(id).then(openMenu, onError)}
+      />
       <aside>
         <h2>
           {mode === "cleanup" ? "Suggestions for this scan" : view.path.at(-1)!.name}
