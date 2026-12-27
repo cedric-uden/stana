@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            bundle: dmg
+          - os: windows-latest
+            bundle: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: pnpm install --frozen-lockfile
+      # The Rust build embeds the built interface.
+      - run: pnpm build
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: src-tauri
+      - run: cargo test -- --nocapture
+        working-directory: src-tauri
+      - name: Scan a real folder
+        run: cargo run --example scan -- "${{ runner.os == 'Windows' && 'C:\Program Files' || '/Applications' }}"
+        working-directory: src-tauri
+      - run: pnpm tauri build --bundles ${{ matrix.bundle }}
+      # Unsigned test builds, so the system warns when they are opened.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stana-${{ runner.os }}
+          path: src-tauri/target/release/bundle/${{ matrix.bundle }}/*
+          if-no-files-found: error
+          retention-days: 14

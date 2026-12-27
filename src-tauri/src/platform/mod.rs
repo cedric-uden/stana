@@ -1,5 +1,6 @@
 //! Everything that differs per operating system. Each platform module provides
-//! `list_volumes`, `Scope`, `prepare_thread`, `has_full_access` and `open_access_settings`.
+//! `list_volumes`, `Scope`, `prepare_thread`, `trash`, `open_trash`, `has_full_access` and
+//! `open_access_settings`.
 
 use serde::Serialize;
 
@@ -8,10 +9,10 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
-#[cfg(not(target_os = "macos"))]
-mod unsupported;
-#[cfg(not(target_os = "macos"))]
-pub use unsupported::*;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +37,6 @@ pub struct RawEntry {
     pub is_dir: bool,
     /// Whether the walk should enter this folder.
     pub descend: bool,
-    /// (device, file id), set only for files with more than one hard link.
+    /// (device, file id), set for files that may have more than one hard link.
     pub link_id: Option<(u64, u64)>,
 }

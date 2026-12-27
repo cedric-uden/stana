@@ -23,7 +23,7 @@ pub struct Outcome {
 
 struct Shared {
     tree: Tree,
-    /// File ids of hard-linked files already counted.
+    /// Ids of possibly hard-linked files already counted.
     linked: HashSet<(u64, u64)>,
 }
 
@@ -124,42 +124,64 @@ impl Scan<'_> {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
     fn run(root: &Path) -> Outcome {
         scan(root, "t", &AtomicBool::new(false), |_| {}).unwrap().unwrap()
     }
 
+    #[cfg(unix)]
+    fn allocated(path: &Path) -> u64 {
+        std::os::unix::fs::MetadataExt::blocks(&fs::metadata(path).unwrap()) * 512
+    }
+
+    /// Whole 4 KiB clusters, the default on every NTFS volume below 16 TB.
+    #[cfg(windows)]
+    fn allocated(path: &Path) -> u64 {
+        fs::metadata(path).unwrap().len().next_multiple_of(4096)
+    }
+
+    #[cfg(unix)]
+    fn link_dir(target: &Path, link: &Path) {
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    /// A junction, because symlinks need special rights on Windows.
+    #[cfg(windows)]
+    fn link_dir(target: &Path, link: &Path) {
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(target).output();
+        assert!(made.unwrap().status.success());
+    }
+
     #[test]
     fn matches_allocated_size_and_names() {
         let t = tempfile::tempdir().unwrap();
-        fs::create_dir_all(t.path().join("sub/ünï 📁")).unwrap();
-        fs::write(t.path().join("a"), vec![1u8; 100_000]).unwrap();
-        fs::write(t.path().join("sub/ünï 📁/b"), vec![1u8; 5]).unwrap();
-        let expected: u64 = ["a", "sub/ünï 📁/b"]
-            .iter()
-            .map(|p| fs::metadata(t.path().join(p)).unwrap().blocks() * 512)
-            .sum();
+        let (a, b) = (t.path().join("a"), t.path().join("sub").join("ünï 📁").join("b"));
+        fs::create_dir_all(b.parent().unwrap()).unwrap();
+        fs::write(&a, vec![1u8; 100_000]).unwrap();
+        fs::write(&b, vec![1u8; 9_000]).unwrap();
         let out = run(t.path());
+        let expected = allocated(&a) + allocated(&b);
         assert_eq!((out.tree.size(), out.tree.files(), out.unreadable), (expected, 2, 0));
         let names: Vec<_> = out.tree.view(ROOT, 6, 0.0).unwrap().arcs.into_iter().map(|a| a.name).collect();
         assert_eq!(names, ["a", "sub", "ünï 📁", "b"]);
     }
 
     #[test]
-    fn hard_links_count_once_and_symlinks_are_not_followed() {
+    fn hard_links_count_once_and_links_are_not_followed() {
         let t = tempfile::tempdir().unwrap();
-        fs::create_dir(t.path().join("d")).unwrap();
-        fs::write(t.path().join("d/a"), vec![1u8; 50_000]).unwrap();
-        fs::hard_link(t.path().join("d/a"), t.path().join("b")).unwrap();
-        symlink(t.path().join("d"), t.path().join("loop")).unwrap();
+        let (dir, file) = (t.path().join("d"), t.path().join("d").join("a"));
+        fs::create_dir(&dir).unwrap();
+        fs::write(&file, vec![1u8; 50_000]).unwrap();
+        fs::hard_link(&file, t.path().join("b")).unwrap();
+        link_dir(&dir, &t.path().join("loop"));
         let out = run(t.path());
-        let expected = fs::metadata(t.path().join("b")).unwrap().blocks() * 512;
-        assert_eq!((out.tree.size(), out.tree.files()), (expected, 3));
+        // Unix counts the link itself as a file, Windows as an empty folder.
+        let files = if cfg!(unix) { 3 } else { 2 };
+        assert_eq!((out.tree.size(), out.tree.files()), (allocated(&file), files));
     }
 
     #[test]
@@ -171,8 +193,10 @@ mod tests {
         assert_eq!(run(t.path()).tree.files(), 5000);
     }
 
+    #[cfg(unix)]
     #[test]
     fn unreadable_folders_are_counted_and_skipped() {
+        use std::os::unix::fs::PermissionsExt;
         let t = tempfile::tempdir().unwrap();
         let locked = t.path().join("locked");
         fs::create_dir(&locked).unwrap();
@@ -190,6 +214,7 @@ mod tests {
 
     #[test]
     fn missing_root_is_an_error() {
-        assert!(scan(Path::new("/nope/nope"), "t", &AtomicBool::new(false), |_| {}).is_err());
+        let t = tempfile::tempdir().unwrap();
+        assert!(scan(&t.path().join("nope"), "t", &AtomicBool::new(false), |_| {}).is_err());
     }
 }

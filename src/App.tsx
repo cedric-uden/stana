@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
-import type { Progress, Summary, View, Volume } from "./api";
+import type { Child, Progress, Summary, View, Volume } from "./api";
 import { bytes, count, percent } from "./format";
 import { palettes, type Palette } from "./palette";
+import Review, { toggle, toPick, total, type Pick } from "./Review";
 import Sunburst from "./Sunburst";
+import { FILE_MANAGER, TRASH } from "./system";
 
 type Screen =
   | { kind: "volumes" }
@@ -184,6 +186,9 @@ interface ResultProps {
 
 function Result({ volume, summary, view, palette, onOpen, onError, onRescan, onDisks }: ResultProps) {
   const [hovered, setHovered] = useState<number | null>(null);
+  const [picks, setPicks] = useState<Pick[]>([]);
+  const [reviewing, setReviewing] = useState(false);
+  const [trashed, setTrashed] = useState(0);
   const parent = view.path.at(-2)?.id;
   const goUp = useCallback(() => {
     if (parent !== undefined) onOpen(parent);
@@ -192,12 +197,37 @@ function Result({ volume, summary, view, palette, onOpen, onError, onRescan, onD
   useEffect(() => setHovered(null), [view]);
 
   useEffect(() => {
+    if (reviewing) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.key === "Backspace") goUp();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goUp]);
+  }, [goUp, reviewing]);
+
+  /** The picked folder that already covers this view, if any. */
+  const covered = picks.find((p) => view.path.some((c) => c.id === p.id));
+
+  function unpick(pick: Pick) {
+    const rest = picks.filter((p) => p.id !== pick.id);
+    setPicks(rest);
+    if (rest.length === 0) setReviewing(false);
+  }
+
+  async function trash() {
+    try {
+      const { trashed: gone, failed } = await api.moveToTrash(picks);
+      setTrashed((size) => size + total(picks.filter((p) => gone.includes(p.id))));
+      setPicks(picks.filter((p) => !gone.includes(p.id)));
+      if (failed.length > 0) onError(failed.map((f) => `${f.path}: ${f.reason}`).join("\n"));
+      // Stay here, or go up to the closest folder that still exists.
+      const lost = view.path.findIndex((c) => gone.includes(c.id));
+      onOpen(lost > 0 ? view.path[lost - 1].id : view.id);
+    } catch (e) {
+      onError(e);
+    }
+    setReviewing(false);
+  }
 
   const missing = volume.isSystem ? volume.total - volume.free - summary.size : 0;
 
@@ -242,14 +272,20 @@ function Result({ volume, summary, view, palette, onOpen, onError, onRescan, onD
               </button>
               <button
                 className="reveal"
-                title="Show in Finder"
-                aria-label={`Show ${c.name} in Finder`}
+                title={`Show in ${FILE_MANAGER}`}
+                aria-label={`Show ${c.name} in ${FILE_MANAGER}`}
                 onClick={() => api.reveal(c.id).catch(onError)}
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M6 3H3v10h10v-3M9 3h4v4M13 3 7.5 8.5" />
                 </svg>
               </button>
+              <PickButton
+                child={c}
+                picked={picks.some((p) => p.id === c.id)}
+                coveredBy={covered?.name}
+                onToggle={() => setPicks(toggle(picks, toPick(c, view)))}
+              />
             </li>
           ))}
         </ul>
@@ -257,6 +293,25 @@ function Result({ volume, summary, view, palette, onOpen, onError, onRescan, onD
           <p className="muted">
             And {count(view.unlistedCount, "smaller item")}, {bytes(view.unlistedSize)}
           </p>
+        )}
+        {picks.length > 0 && (
+          <div className="tray">
+            <span>
+              {count(picks.length, "item")} picked, {bytes(total(picks))}
+            </span>
+            <button onClick={() => setPicks([])}>Clear</button>
+            <button className="primary" onClick={() => setReviewing(true)}>
+              Review
+            </button>
+          </div>
+        )}
+        {trashed > 0 && (
+          <div className="tray">
+            <span>
+              {bytes(trashed)} moved to the {TRASH}. Empty it to free the space.
+            </span>
+            <button onClick={() => api.openTrash().catch(onError)}>Open {TRASH}</button>
+          </div>
         )}
         {(summary.unreadable > 0 || missing > 1e9) && (
           <footer className="muted">
@@ -269,6 +324,42 @@ function Result({ volume, summary, view, palette, onOpen, onError, onRescan, onD
           </footer>
         )}
       </aside>
+      {reviewing && (
+        <Review picks={picks} onRemove={unpick} onConfirm={trash} onClose={() => setReviewing(false)} />
+      )}
     </main>
+  );
+}
+
+interface PickButtonProps {
+  child: Child;
+  picked: boolean;
+  coveredBy: string | undefined;
+  onToggle(): void;
+}
+
+function PickButton({ child, picked, coveredBy, onToggle }: PickButtonProps) {
+  const blocked = child.protected
+    ? "Protected, because the system or your account needs it"
+    : coveredBy && `Already included with ${coveredBy}`;
+  return (
+    <button
+      className="pick"
+      aria-pressed={picked}
+      disabled={Boolean(blocked)}
+      title={blocked || (picked ? "Don't remove" : "Pick for removal")}
+      aria-label={`Pick ${child.name} for removal`}
+      onClick={onToggle}
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        {picked ? (
+          <path d="m3.5 8.5 3 3 6-7" />
+        ) : child.protected ? (
+          <path d="M4 7.5h8v5.5H4zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5" />
+        ) : (
+          <path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5 5 13h6l.5-8.5" />
+        )}
+      </svg>
+    </button>
   );
 }

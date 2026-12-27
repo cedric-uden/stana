@@ -1,5 +1,6 @@
 //! The scanned file tree, stored as a flat arena, and the queries the UI runs on it.
 
+use crate::protect::is_protected;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,8 @@ const LISTED_CHILDREN: usize = 200;
 pub enum Kind {
     File,
     Dir,
+    /// Moved to the trash since the scan.
+    Removed,
 }
 
 struct Node {
@@ -61,6 +64,8 @@ pub struct Arc {
 pub struct Child {
     pub id: u32,
     pub name: String,
+    pub path: PathBuf,
+    pub protected: bool,
     pub size: u64,
     pub files: u32,
     pub branch: Option<u8>,
@@ -164,16 +169,38 @@ impl Tree {
         ids
     }
 
+    /// `None` for unknown ids and for anything that was removed.
     pub fn path(&self, id: u32) -> Option<PathBuf> {
         self.nodes.get(id as usize)?;
+        let ids = self.ancestry(id);
+        if ids.iter().any(|&i| self.nodes[i as usize].kind == Kind::Removed) {
+            return None;
+        }
         let mut path = self.root_path.clone();
-        path.extend(self.ancestry(id)[1..].iter().map(|&i| self.name(i)));
+        path.extend(ids[1..].iter().map(|&i| self.name(i)));
         Some(path)
+    }
+
+    /// Takes `id` out of the tree and its size off all parents.
+    pub fn remove(&mut self, id: u32) {
+        if id == ROOT || self.path(id).is_none() {
+            return;
+        }
+        let ids = self.ancestry(id);
+        let (size, files) = (self.nodes[id as usize].size, self.nodes[id as usize].files);
+        for i in ids {
+            let node = &mut self.nodes[i as usize];
+            node.size -= size;
+            node.files -= files;
+        }
+        self.nodes[id as usize].kind = Kind::Removed;
     }
 
     fn sorted_children(&self, id: u32) -> Vec<u32> {
         let n = &self.nodes[id as usize];
-        let mut ids: Vec<u32> = (n.first_child..n.first_child + n.child_count).collect();
+        let mut ids: Vec<u32> = (n.first_child..n.first_child + n.child_count)
+            .filter(|&i| self.nodes[i as usize].kind != Kind::Removed)
+            .collect();
         ids.sort_by_key(|&i| std::cmp::Reverse(self.nodes[i as usize].size));
         ids
     }
@@ -181,7 +208,8 @@ impl Tree {
     /// What the UI needs to draw `id` as the center. Entries below `min_share`
     /// of the whole circle are merged into one "smaller items" arc.
     pub fn view(&self, id: u32, rings: u8, min_share: f64) -> Option<View> {
-        let node = self.nodes.get(id as usize)?;
+        let path = self.path(id)?;
+        let node = &self.nodes[id as usize];
         let children = self.sorted_children(id);
         let mut arcs = Vec::new();
         if node.size > 0 {
@@ -206,8 +234,11 @@ impl Tree {
                 .enumerate()
                 .map(|(rank, &id)| {
                     let n = &self.nodes[id as usize];
+                    let path = path.join(self.name(id));
                     Child {
                         id,
+                        protected: is_protected(&path),
+                        path,
                         name: self.name(id).to_owned(),
                         size: n.size,
                         files: n.files,
@@ -329,6 +360,23 @@ mod tests {
         assert_eq!(t.path(a).unwrap(), Path::new("/data/big/a"));
         assert_eq!(t.path(ROOT).unwrap(), Path::new("/data"));
         assert!(t.path(999).is_none() && t.view(999, 6, 0.0).is_none());
+    }
+
+    #[test]
+    fn removing_updates_parents_and_hides_descendants() {
+        let mut t = sample();
+        let find = |t: &Tree, n: &str| t.view(ROOT, 6, 0.0).unwrap().arcs.iter().find(|a| a.name == n).and_then(|a| a.id);
+        let (big, a, b) = (find(&t, "big").unwrap(), find(&t, "a").unwrap(), find(&t, "b").unwrap());
+        t.remove(a);
+        t.remove(a);
+        assert_eq!((t.size(), t.files()), (400, 3));
+        assert_eq!(t.view(big, 6, 0.0).unwrap().size, 200);
+        t.remove(big);
+        assert_eq!((t.size(), t.files()), (200, 2));
+        assert!(t.path(b).is_none() && t.view(b, 6, 0.0).is_none() && find(&t, "big").is_none());
+        t.remove(b);
+        t.remove(ROOT);
+        assert_eq!(t.size(), 200);
     }
 
     #[test]

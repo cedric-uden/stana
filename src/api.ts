@@ -29,6 +29,9 @@ export interface Arc {
 export interface Child {
   id: number;
   name: string;
+  path: string;
+  /** Needed by the system or the account, so it cannot be trashed. */
+  protected: boolean;
   size: number;
   files: number;
   branch: number | null;
@@ -51,6 +54,11 @@ export interface Progress {
   bytes: number;
 }
 
+export interface TrashReport {
+  trashed: number[];
+  failed: { id: number; path: string; reason: string }[];
+}
+
 export interface Summary {
   size: number;
   unreadable: number;
@@ -60,6 +68,9 @@ export const listVolumes = () => invoke<Volume[]>("list_volumes");
 export const cancelScan = () => invoke<void>("cancel_scan");
 export const getView = (id: number) => invoke<View>("get_view", { id });
 export const reveal = (id: number) => invoke<void>("reveal", { id });
+export const moveToTrash = (items: { id: number; path: string }[]) =>
+  invoke<TrashReport>("move_to_trash", { items: items.map(({ id, path }) => ({ id, path })) });
+export const openTrash = () => invoke<void>("open_trash");
 export const hasFullAccess = () => invoke<boolean>("has_full_access");
 export const openAccessSettings = () => invoke<void>("open_access_settings");
 
