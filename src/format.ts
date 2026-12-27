@@ -17,3 +17,11 @@ export function percent(share: number): string {
 }
 
 export const count = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`;
+
+/** Leaves out the first folders of a long path, because the closest ones say the most. */
+export function shortPath(path: string, separator: string, max = 30): string {
+  const folders = path.split(separator);
+  let from = 0;
+  while (from < folders.length - 1 && folders.slice(from).join(separator).length > max) from++;
+  return (from > 0 ? `…${separator}` : "") + folders.slice(from).join(separator);
+}

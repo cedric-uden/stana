@@ -47,7 +47,7 @@ fn check(tree: &Tree, item: &Request) -> Result<(), String> {
         return Err("The scan has changed since you picked this".into());
     }
     if is_protected(&item.path) {
-        return Err("Protected, because the system or your account needs it".into());
+        return Err("Protected, because the system, your account or an app needs it".into());
     }
     // Looks at a link itself, not its target.
     std::fs::symlink_metadata(&item.path).map(drop).map_err(|e| match e.kind() {

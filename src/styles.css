@@ -384,6 +384,50 @@ aside h2 span {
   flex-shrink: 0;
 }
 
+.search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 8px 8px;
+}
+
+.search input {
+  height: 28px;
+  padding: 0 8px;
+  appearance: none;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  /* WebKit takes no input where selecting text is off, as it is for the page. */
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.modes {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.modes button,
+.modes button:hover:enabled {
+  padding: 3px 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+}
+
+.modes button[aria-pressed="true"],
+.modes button[aria-pressed="true"]:hover {
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+}
+
 aside > p,
 aside footer {
   padding: 8px;
@@ -443,6 +487,17 @@ li button:hover:enabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.entry.found {
+  grid-template-columns: 10px minmax(0, 1fr) 62px;
+}
+
+.location {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
 }
 
 .entry .size {

@@ -6,11 +6,20 @@ const windows = navigator.userAgent.includes("Windows");
 export const MAC = navigator.userAgent.includes("Mac");
 
 export const FILE_MANAGER = windows ? "Explorer" : "Finder";
+export const SEPARATOR = windows ? "\\" : "/";
 export const TRASH = windows ? "Recycle Bin" : "Trash";
 
 export const KEYS = MAC
-  ? { back: "⌘←", forward: "⌘→", up: "⌘↑", rescan: "⌘R", pick: "⌘⌫" }
-  : { back: "Alt+←", forward: "Alt+→", up: "Alt+↑", rescan: "Ctrl+R", pick: "Delete" };
+  ? { back: "⌘←", forward: "⌘→", up: "⌘↑", rescan: "⌘R", find: "⌘F", largest: "⌘L", pick: "⌘⌫" }
+  : {
+      back: "Alt+←",
+      forward: "Alt+→",
+      up: "Alt+↑",
+      rescan: "Ctrl+R",
+      find: "Ctrl+F",
+      largest: "Ctrl+L",
+      pick: "Delete",
+    };
 
 export type Command =
   | "back"
@@ -18,6 +27,8 @@ export type Command =
   | "up"
   | "leave"
   | "rescan"
+  | "find"
+  | "largest"
   | "next"
   | "previous"
   | "first"
@@ -47,13 +58,16 @@ const GO: Record<string, Command> = {
   ...(MAC && { "[": "back", "]": "forward", Backspace: "pick" }),
 };
 
+/** With the main key: Command on macOS, Control on Windows. */
+const MAIN: Record<string, Command> = { r: "rescan", f: "find", l: "largest" };
+
 /** The command a key press stands for on this system, if any. */
 export function commandFor(e: KeyboardEvent): Command | undefined {
   if (e.shiftKey) return;
   const held = [e.metaKey && "meta", e.ctrlKey && "ctrl", e.altKey && "alt"].filter(Boolean).join("+");
   if (!held) return PLAIN[e.key];
-  if (held === (MAC ? "meta" : "ctrl") && e.key.toLowerCase() === "r") return "rescan";
-  if (held === (MAC ? "meta" : "alt")) return GO[e.key];
+  const main = held === (MAC ? "meta" : "ctrl") ? MAIN[e.key.toLowerCase()] : undefined;
+  return main ?? (held === (MAC ? "meta" : "alt") ? GO[e.key] : undefined);
 }
 
 /** Lets the styles make room for the window buttons, which macOS hides in full screen. */

@@ -30,7 +30,7 @@ export interface Child {
   id: number;
   name: string;
   path: string;
-  /** Needed by the system or the account, so it cannot be trashed. */
+  /** Needed by the system, the account or an app, so it cannot be trashed. */
   protected: boolean;
   size: number;
   files: number;
@@ -47,6 +47,19 @@ export interface View {
   children: Child[];
   unlistedCount: number;
   unlistedSize: number;
+}
+
+/** An entry found anywhere below the searched folder. */
+export interface Match extends Child {
+  /** Ids of all folders above it. */
+  parents: number[];
+  /** The folders between the searched one and this entry. */
+  location: string;
+}
+
+export interface Matches {
+  items: Match[];
+  total: number;
 }
 
 export interface Progress {
@@ -67,6 +80,9 @@ export interface Summary {
 export const listVolumes = () => invoke<Volume[]>("list_volumes");
 export const cancelScan = () => invoke<void>("cancel_scan");
 export const getView = (id: number) => invoke<View>("get_view", { id });
+/** An empty query matches every name. */
+export const search = (folder: number, query: string, filesOnly: boolean) =>
+  invoke<Matches>("search", { folder, query, filesOnly });
 export const reveal = (id: number) => invoke<void>("reveal", { id });
 /** Previews an item with Quick Look, on macOS only. Closing returns whether it was open. */
 export const quickLook = (action: "toggle" | "update" | "close", id: number | null = null) =>

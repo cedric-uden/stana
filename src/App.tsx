@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as api from "./api";
-import type { Child, Progress, Summary, View, Volume } from "./api";
-import { bytes, count, percent } from "./format";
+import type { Child, Match, Progress, Summary, View, Volume } from "./api";
+import { bytes, count, percent, shortPath } from "./format";
 import { palettes, type Palette } from "./palette";
 import Review, { toggle, toPick, total, type Pick } from "./Review";
 import Sunburst from "./Sunburst";
-import { commandFor, FILE_MANAGER, KEYS, MAC, TRASH, type Command } from "./system";
+import { commandFor, FILE_MANAGER, KEYS, MAC, SEPARATOR, TRASH, type Command } from "./system";
 import Toolbar from "./Toolbar";
+import { useSearch } from "./useSearch";
 
 type Screen =
   | { kind: "volumes" }
@@ -223,6 +224,8 @@ function Scanning({ volume, progress, onCancel }: { volume: Volume; progress: Pr
   );
 }
 
+type Mode = "contents" | "largest";
+
 interface ResultProps {
   volume: Volume;
   summary: Summary;
@@ -242,6 +245,11 @@ function Result(props: ResultProps) {
   /** The list entry the keyboard acts on. */
   const [selected, setSelected] = useState<number | null>(null);
   const list = useRef<HTMLUListElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [mode, setMode] = useState<Mode>("contents");
+  const largest = mode === "largest";
+  const results = useSearch(view, query.trim(), largest, onError);
   const shown = useRef(view);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [reviewing, setReviewing] = useState(false);
@@ -253,12 +261,20 @@ function Result(props: ResultProps) {
 
   useEffect(() => setHovered(null), [view]);
 
-  // Select the folder we came out of, or stay on the same entry when only its folder changed.
+  const parents = view.path.map((c) => c.id);
+  const items: Match[] = results?.items ?? view.children.map((c) => ({ ...c, parents, location: "" }));
+  const listKey = results?.key ?? String(view.id);
+  /** Entries from anywhere below, instead of the contents of this folder. */
+  const scattered = results !== null;
+  const current = items.find((c) => c.id === selected);
+
+  // Select the folder we came out of, or stay on the same entry if it is still listed.
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = view;
     setSelected((id) => {
-      const known = [...before.path.map((c) => c.id), ...(before.id === view.id ? [id] : [])];
+      if (id !== null && before.id === view.id) return id;
+      const known = [id, ...before.path.map((c) => c.id)];
       return view.children.find((c) => known.includes(c.id))?.id ?? null;
     });
   }, [view]);
@@ -266,40 +282,79 @@ function Result(props: ResultProps) {
   // The selected entry has the real focus, so screen readers follow along.
   useEffect(() => {
     if (selected === null) return;
-    list.current!.querySelector<HTMLElement>(`[data-id="${selected}"]`)?.focus();
+    const entry = list.current!.querySelector<HTMLElement>(`[data-id="${selected}"]`);
+    if (!entry) return;
+    entry.focus();
     if (MAC) api.quickLook("update", selected).catch(onError);
-  }, [selected, onError]);
+  }, [selected, listKey, onError]);
 
   // The preview must not outlive the scan it belongs to.
   useEffect(() => {
     if (MAC) return () => void api.quickLook("close").catch(onError);
   }, [onError]);
 
-  /** The picked folder that already covers this view, if any. */
-  const covered = picks.find((p) => view.path.some((c) => c.id === p.id));
-
   /** Why a child cannot be picked, if so. */
-  const blocked = (child: Child) =>
-    child.protected
-      ? "Protected, because the system or your account needs it"
-      : covered && `Already included with ${covered.name}`;
+  function blocked(child: Match) {
+    if (child.protected) return "Protected, because the system, your account or an app needs it";
+    const covering = picks.find((p) => child.parents.includes(p.id));
+    return covering && `Already included with ${covering.name}`;
+  }
+
+  function endSearch() {
+    setQuery("");
+    setMode("contents");
+  }
+
+  /** Opens a folder, or the folder around a file that was found. */
+  function openItem(child: Match) {
+    if (!child.isDir && !scattered) return;
+    endSearch();
+    setSelected(child.id);
+    onOpen(child.isDir ? child.id : child.parents.at(-1)!);
+  }
+
+  /** Steps out of the preview, the search and the folder, in that order. */
+  async function leave() {
+    if (MAC && (await api.quickLook("close"))) return;
+    if (query || mode !== "contents") endSearch();
+    else goUp();
+  }
+
+  const isPicked = (child: Match) => picks.some((p) => p.id === child.id);
+
+  /** The slice of an entry, or of the closest folder around it that has one. */
+  function slice(child: Match) {
+    const drawn = new Set(view.arcs.map((a) => a.id));
+    return [...child.parents, child.id].reverse().find((id) => drawn.has(id)) ?? null;
+  }
 
   /** Returns false to leave the key press to the browser. */
   function perform(command: Command, e: KeyboardEvent): boolean {
-    const index = view.children.findIndex((c) => c.id === selected);
-    const child = view.children[index];
-    const last = view.children.length - 1;
+    // The search field needs most keys for itself.
+    if (e.target === field.current) {
+      if (command === "open") command = "next";
+      if (!["next", "leave", "rescan", "find", "largest"].includes(command)) return false;
+    }
+    const index = items.findIndex((c) => c.id === selected);
+    const child = items[index];
+    const last = items.length - 1;
     const select = (i: number) => {
       setHovered(null);
-      if (last >= 0) setSelected(view.children[Math.min(last, Math.max(0, i))].id);
+      if (last >= 0) setSelected(items[Math.min(last, Math.max(0, i))].id);
     };
     switch (command) {
       case "up":
         goUp();
         return true;
       case "leave":
-        if (MAC) api.quickLook("close").then((wasOpen) => wasOpen || goUp(), onError);
-        else goUp();
+        leave().catch(onError);
+        return true;
+      case "find":
+        field.current!.focus();
+        field.current!.select();
+        return true;
+      case "largest":
+        if (!e.repeat) setMode(largest ? "contents" : "largest");
         return true;
       case "back":
         onStep(-1);
@@ -327,9 +382,9 @@ function Result(props: ResultProps) {
     const button = document.activeElement?.closest("button");
     if (!child || (button && !button.matches(".entry"))) return false;
     if (e.repeat) return true;
-    if (command === "open" && child.isDir) onOpen(child.id);
+    if (command === "open") openItem(child);
     if (command === "preview") api.quickLook("toggle", child.id).catch(onError);
-    if (command === "pick" && !blocked(child)) setPicks(toggle(picks, toPick(child, view)));
+    if (command === "pick" && !blocked(child)) setPicks(toggle(picks, toPick(child, child.parents)));
     return true;
   }
 
@@ -342,6 +397,7 @@ function Result(props: ResultProps) {
   useEffect(() => {
     if (reviewing) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       const command = commandFor(e);
       if (command && onCommand.current(command, e)) e.preventDefault();
     };
@@ -382,6 +438,48 @@ function Result(props: ResultProps) {
 
   const missing = volume.isSystem ? volume.total - volume.free - summary.size : 0;
 
+  const row = (c: Match) => (
+    <li
+      key={c.id}
+      className={c.id === selected ? "selected" : !scattered && c.id === hovered ? "hovered" : undefined}
+      onMouseEnter={() => setHovered(slice(c))}
+      onMouseLeave={() => setHovered(null)}
+    >
+      <button
+        className={scattered ? "entry found" : "entry"}
+        data-id={c.id}
+        aria-current={c.id === selected || undefined}
+        onClick={() => (c.isDir ? openItem(c) : setSelected(c.id))}
+        onDoubleClick={() => !c.isDir && openItem(c)}
+      >
+        <span className="swatch" style={{ background: palette.fill(c.branch, 0).base }} />
+        <span className="name" title={scattered ? c.path : c.name}>
+          {c.name}
+          {c.isDir && <span className="muted"> ›</span>}
+          {c.location && <span className="muted location">{shortPath(c.location, SEPARATOR)}</span>}
+        </span>
+        {!scattered && <span className="muted share">{percent(view.size ? c.size / view.size : 0)}</span>}
+        <span className="size">{bytes(c.size)}</span>
+      </button>
+      <button
+        className="reveal"
+        title={`Show in ${FILE_MANAGER}`}
+        aria-label={`Show ${c.name} in ${FILE_MANAGER}`}
+        onClick={() => api.reveal(c.id).catch(onError)}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M6 3H3v10h10v-3M9 3h4v4M13 3 7.5 8.5" />
+        </svg>
+      </button>
+      <PickButton
+        child={c}
+        picked={isPicked(c)}
+        blocked={blocked(c)}
+        onToggle={() => setPicks(toggle(picks, toPick(c, c.parents)))}
+      />
+    </li>
+  );
+
   return (
     <main className="result">
       <Toolbar
@@ -394,7 +492,7 @@ function Result(props: ResultProps) {
         onRescan={onRescan}
         onDisks={onDisks}
       />
-      <Sunburst view={view} palette={palette} hovered={hovered ?? selected} onHover={setHovered} onOpen={onOpen} onUp={goUp} />
+      <Sunburst view={view} palette={palette} hovered={hovered ?? (current ? slice(current) : null)} onHover={setHovered} onOpen={onOpen} onUp={goUp} />
       <aside>
         <h2>
           {view.path.at(-1)!.name}
@@ -402,48 +500,46 @@ function Result(props: ResultProps) {
             {bytes(view.size)}, {count(view.files, "file")}
           </span>
         </h2>
-        {view.children.length === 0 && view.unlistedCount === 0 && <p className="muted">Nothing readable in here.</p>}
-        <ul key={view.id} ref={list}>
-          {view.children.map((c) => (
-            <li
-              key={c.id}
-              className={c.id === selected ? "selected" : c.id === hovered ? "hovered" : undefined}
-              onMouseEnter={() => setHovered(c.id)}
-              onMouseLeave={() => setHovered(null)}
+        <div className="search">
+          <input
+            ref={field}
+            type="search"
+            value={query}
+            placeholder={`Search in ${view.path.at(-1)!.name}`}
+            title={`Search by name (${KEYS.find})`}
+            aria-label="Search by name"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => setSelected(null)}
+          />
+          <div className="modes" role="group" aria-label="What to list">
+            <button aria-pressed={mode === "contents"} onClick={() => setMode("contents")}>
+              Contents
+            </button>
+            <button
+              aria-pressed={largest}
+              title={`Largest files in here, at any depth (${KEYS.largest})`}
+              onClick={() => setMode("largest")}
             >
-              <button
-                className="entry"
-                data-id={c.id}
-                aria-current={c.id === selected || undefined}
-                onClick={() => (c.isDir ? onOpen(c.id) : setSelected(c.id))}
-              >
-                <span className="swatch" style={{ background: palette.fill(c.branch, 0).base }} />
-                <span className="name" title={c.name}>
-                  {c.name}
-                  {c.isDir && <span className="muted"> ›</span>}
-                </span>
-                <span className="muted share">{percent(view.size ? c.size / view.size : 0)}</span>
-                <span className="size">{bytes(c.size)}</span>
-              </button>
-              <button
-                className="reveal"
-                title={`Show in ${FILE_MANAGER}`}
-                aria-label={`Show ${c.name} in ${FILE_MANAGER}`}
-                onClick={() => api.reveal(c.id).catch(onError)}
-              >
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M6 3H3v10h10v-3M9 3h4v4M13 3 7.5 8.5" />
-                </svg>
-              </button>
-              <PickButton
-                child={c}
-                picked={picks.some((p) => p.id === c.id)}
-                blocked={blocked(c)}
-                onToggle={() => setPicks(toggle(picks, toPick(c, view)))}
-              />
-            </li>
-          ))}
-          {view.unlistedCount > 0 && (
+              Largest files
+            </button>
+          </div>
+        </div>
+        {results?.total === 0 && (
+          <p className="muted">
+            {results.query ? `No ${largest ? "file" : "name"} in here matches “${results.query}”.` : "No files in here."}
+          </p>
+        )}
+        {!scattered && view.children.length === 0 && view.unlistedCount === 0 && <p className="muted">Nothing readable in here.</p>}
+        <ul key={listKey} ref={list}>
+          {items.map(row)}
+          {results && results.total > items.length && (
+            <li className="unlisted muted">And {count(results.total - items.length, "smaller one")}</li>
+          )}
+          {!scattered && view.unlistedCount > 0 && (
             <li className="unlisted muted">
               {view.children.length > 0 && "And "}
               {view.unlistedSize > 0

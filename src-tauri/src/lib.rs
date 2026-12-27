@@ -1,11 +1,13 @@
 pub mod platform;
 mod protect;
 pub mod scan;
+pub mod search;
 mod trash_bin;
 pub mod tree;
 
 use platform::{Preview, Volume};
 use scan::Progress;
+use search::Matches;
 use serde::Serialize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -88,6 +90,16 @@ async fn get_view(id: u32, state: State<'_, AppState>) -> Result<View, String> {
 }
 
 #[tauri::command]
+async fn search(
+    folder: u32,
+    query: String,
+    files_only: bool,
+    state: State<'_, AppState>,
+) -> Result<Matches, String> {
+    state.read(|tree| search::search(tree, folder, &query, files_only))
+}
+
+#[tauri::command]
 async fn reveal(id: u32, state: State<'_, AppState>) -> Result<(), String> {
     let path = state.read(|tree| tree.path(id))?;
     tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string())
@@ -141,6 +153,7 @@ pub fn run() {
             start_scan,
             cancel_scan,
             get_view,
+            search,
             reveal,
             quick_look,
             move_to_trash,
