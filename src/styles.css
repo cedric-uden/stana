@@ -397,6 +397,11 @@ li button:hover:enabled {
   text-align: right;
 }
 
+/* Lines up with the names above it. */
+.unlisted {
+  padding: 6px 8px 6px 26px;
+}
+
 .swatch {
   width: 10px;
   height: 10px;

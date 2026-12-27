@@ -252,7 +252,7 @@ function Result({ volume, summary, view, palette, onOpen, onError, onRescan, onD
             {bytes(view.size)}, {count(view.files, "file")}
           </span>
         </h2>
-        {view.children.length === 0 && <p className="muted">Nothing readable in here.</p>}
+        {view.children.length === 0 && view.unlistedCount === 0 && <p className="muted">Nothing readable in here.</p>}
         <ul key={view.id}>
           {view.children.map((c) => (
             <li
@@ -288,12 +288,15 @@ function Result({ volume, summary, view, palette, onOpen, onError, onRescan, onD
               />
             </li>
           ))}
+          {view.unlistedCount > 0 && (
+            <li className="unlisted muted">
+              {view.children.length > 0 && "And "}
+              {view.unlistedSize > 0
+                ? `${count(view.unlistedCount, "smaller item")}, ${bytes(view.unlistedSize)}`
+                : `${count(view.unlistedCount, "item")} taking up no space`}
+            </li>
+          )}
         </ul>
-        {view.unlistedCount > 0 && (
-          <p className="muted">
-            And {count(view.unlistedCount, "smaller item")}, {bytes(view.unlistedSize)}
-          </p>
-        )}
         {picks.length > 0 && (
           <div className="tray">
             <span>

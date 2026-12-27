@@ -8,6 +8,10 @@ pub const ROOT: u32 = 0;
 /// Top-level entries that get their own hue; the rest are drawn neutral.
 const BRANCHES: usize = 8;
 const LISTED_CHILDREN: usize = 200;
+/// The smallest entries of a folder are summed up instead of listed while they
+/// stay within both limits together. Entries that take up no space always are.
+const TINY_BYTES: u64 = 1_000_000;
+const TINY_SHARE: u64 = 1000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -205,6 +209,17 @@ impl Tree {
         ids
     }
 
+    /// How many of `ids`, sorted largest first, are worth a line of their own.
+    fn listed(&self, ids: &[u32], total: u64) -> usize {
+        let limit = TINY_BYTES.min(total / TINY_SHARE);
+        let mut rest = 0;
+        let tiny = ids.iter().rev().take_while(|&&i| {
+            rest += self.nodes[i as usize].size;
+            rest <= limit
+        });
+        (ids.len() - tiny.count()).min(LISTED_CHILDREN)
+    }
+
     /// What the UI needs to draw `id` as the center. Entries below `min_share`
     /// of the whole circle are merged into one "smaller items" arc.
     pub fn view(&self, id: u32, rings: u8, min_share: f64) -> Option<View> {
@@ -216,7 +231,7 @@ impl Tree {
             let layout = Layout { tree: self, rings, min_share, total: node.size as f64 };
             layout.ring(&children, 0, 0.0, None, &mut arcs);
         }
-        let listed = children.len().min(LISTED_CHILDREN);
+        let listed = self.listed(&children, node.size);
         Some(View {
             id,
             size: node.size,
@@ -330,7 +345,25 @@ mod tests {
         let v = sample().view(ROOT, 6, 0.0).unwrap();
         assert_eq!((v.size, v.files), (1000, 4));
         let listed: Vec<_> = v.children.iter().map(|c| (c.name.as_str(), c.size)).collect();
-        assert_eq!(listed, [("big", 800), ("mid", 199), ("tiny", 1)]);
+        assert_eq!(listed, [("big", 800), ("mid", 199)]);
+        assert_eq!((v.unlisted_count, v.unlisted_size), (1, 1));
+    }
+
+    #[test]
+    fn sums_up_only_empty_and_tiny_entries() {
+        let listed = |sizes: &[u64]| {
+            let mut t = Tree::new(Path::new("/"), "t");
+            t.add_children(ROOT, &sizes.iter().map(|&s| file("f", s)).collect::<Vec<_>>());
+            t.finish();
+            let v = t.view(ROOT, 6, 0.0).unwrap();
+            (v.children.len(), v.unlisted_count, v.unlisted_size)
+        };
+        assert_eq!(listed(&[4096, 0, 4096, 0]), (2, 2, 0));
+        assert_eq!(listed(&[0, 0]), (0, 2, 0));
+        // Together they must stay tiny, not just each one.
+        assert_eq!(listed(&[1_000_000, 400, 400, 400]), (2, 2, 800));
+        // On a full disk, 0.1% would hide far too much.
+        assert_eq!(listed(&[400_000_000_000, 100_000_000, 900_000]), (2, 1, 900_000));
     }
 
     #[test]
