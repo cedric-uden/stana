@@ -21,6 +21,14 @@ impl Scope {
 
 pub fn prepare_thread() {}
 
+pub fn trash(path: &Path) -> Result<(), trash::Error> {
+    trash::delete(path)
+}
+
+pub fn open_trash() -> Result<(), String> {
+    Err("Opening the trash is not supported on this system yet".into())
+}
+
 pub fn has_full_access() -> bool {
     true
 }

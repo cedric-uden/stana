@@ -1,5 +1,7 @@
 pub mod platform;
+mod protect;
 pub mod scan;
+mod trash_bin;
 pub mod tree;
 
 use platform::Volume;
@@ -7,8 +9,9 @@ use scan::Progress;
 use serde::Serialize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use tauri::{State, async_runtime::spawn_blocking, ipc::Channel};
+use trash_bin::{Request, TrashReport};
 use tree::{Tree, View};
 
 const RINGS: u8 = 6;
@@ -19,12 +22,15 @@ const MIN_SHARE: f64 = 0.0015;
 struct AppState {
     /// Cancel flag of the most recent scan.
     cancel: Mutex<Arc<AtomicBool>>,
-    tree: Mutex<Option<Arc<Tree>>>,
+    tree: Arc<RwLock<Option<Tree>>>,
 }
 
+const NO_SCAN: &str = "Nothing has been scanned yet";
+
 impl AppState {
-    fn tree(&self) -> Result<Arc<Tree>, String> {
-        self.tree.lock().unwrap().clone().ok_or_else(|| "Nothing has been scanned yet".into())
+    fn read<T>(&self, query: impl FnOnce(&Tree) -> Option<T>) -> Result<T, String> {
+        let tree = self.tree.read().unwrap();
+        query(tree.as_ref().ok_or(NO_SCAN)?).ok_or_else(|| "This item is no longer there".into())
     }
 }
 
@@ -49,7 +55,7 @@ async fn start_scan(
 ) -> Result<Option<Summary>, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     std::mem::replace(&mut *state.cancel.lock().unwrap(), cancel.clone()).store(true, Relaxed);
-    *state.tree.lock().unwrap() = None;
+    *state.tree.write().unwrap() = None;
 
     let flag = cancel.clone();
     let outcome = spawn_blocking(move || {
@@ -62,12 +68,12 @@ async fn start_scan(
     .map_err(|e| e.to_string())??;
 
     let Some(outcome) = outcome else { return Ok(None) };
-    let mut slot = state.tree.lock().unwrap();
+    let mut slot = state.tree.write().unwrap();
     if cancel.load(Relaxed) {
         return Ok(None);
     }
     let summary = Summary { size: outcome.tree.size(), unreadable: outcome.unreadable };
-    *slot = Some(Arc::new(outcome.tree));
+    *slot = Some(outcome.tree);
     Ok(Some(summary))
 }
 
@@ -78,13 +84,31 @@ fn cancel_scan(state: State<AppState>) {
 
 #[tauri::command]
 async fn get_view(id: u32, state: State<'_, AppState>) -> Result<View, String> {
-    state.tree()?.view(id, RINGS, MIN_SHARE).ok_or_else(|| "Unknown item".into())
+    state.read(|tree| tree.view(id, RINGS, MIN_SHARE))
 }
 
 #[tauri::command]
 async fn reveal(id: u32, state: State<'_, AppState>) -> Result<(), String> {
-    let path = state.tree()?.path(id).ok_or("Unknown item")?;
+    let path = state.read(|tree| tree.path(id))?;
     tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string())
+}
+
+/// Moves reviewed items to the trash. Nothing is ever deleted permanently here.
+#[tauri::command]
+async fn move_to_trash(items: Vec<Request>, state: State<'_, AppState>) -> Result<TrashReport, String> {
+    let tree = state.tree.clone();
+    spawn_blocking(move || {
+        // Held throughout, so the ids cannot start to mean something else.
+        let mut tree = tree.write().unwrap();
+        Ok(trash_bin::move_to_trash(tree.as_mut().ok_or(NO_SCAN)?, &items))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn open_trash() -> Result<(), String> {
+    platform::open_trash()
 }
 
 #[tauri::command]
@@ -106,6 +130,8 @@ pub fn run() {
             cancel_scan,
             get_view,
             reveal,
+            move_to_trash,
+            open_trash,
             has_full_access,
             open_access_settings
         ])

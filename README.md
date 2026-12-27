@@ -4,8 +4,11 @@ A storage analyzer for macOS and Windows. It scans a disk and draws it as a ring
 chart: the disk in the center, one ring per folder level, each arc as wide as its
 share of storage.
 
-**Status:** macOS scanning and the chart work. Deleting files and the Windows
-scanner are not built yet. Scanning never changes anything on disk.
+**Status:** macOS works. The Windows scanner is not built yet.
+
+Pick files or folders in the list, review them, then move them to the Trash.
+Stana never deletes anything permanently, and refuses paths the system or your
+account needs (see `protect.rs`).
 
 ## Develop
 
@@ -26,6 +29,9 @@ cargo run --release --example scan -- /Applications   # scan without the UI
 | `src-tauri/src/platform/` | Everything specific to one operating system: volumes, folder reading, permissions |
 | `src-tauri/src/scan.rs` | Parallel directory walk |
 | `src-tauri/src/tree.rs` | In-memory file tree and chart layout |
+| `src-tauri/src/protect.rs` | Paths that can never be trashed |
+| `src-tauri/src/trash_bin.rs` | Moves reviewed items to the trash |
+| `src/Review.tsx` | Review list and confirmation |
 | `src/Sunburst.tsx` | Canvas chart |
 | `src/palette.ts` | Colors and the outward fade |
 
@@ -37,4 +43,6 @@ To add Windows, write `platform/windows.rs` with the same functions as `macos.rs
   count in full each time, so totals can exceed what is really used.
 - Files stored only in iCloud count as what they occupy locally, and scanning does not
   download them.
+- Finder's "Put Back" is not available for items Stana moved to the Trash. Drag them
+  out instead.
 - Without Full Disk Access, macOS hides some folders. The app says how many.

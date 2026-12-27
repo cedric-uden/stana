@@ -119,6 +119,21 @@ pub fn open_access_settings() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------- trash
+
+/// Uses NSFileManager: Finder scripting would need one more permission.
+pub fn trash(path: &Path) -> Result<(), trash::Error> {
+    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+    let mut context = trash::TrashContext::new();
+    context.set_delete_method(DeleteMethod::NsFileManager);
+    context.delete(path)
+}
+
+pub fn open_trash() -> Result<(), String> {
+    let home = std::env::home_dir().ok_or("No home folder")?;
+    Command::new("/usr/bin/open").arg(home.join(".Trash")).status().map(drop).map_err(|e| e.to_string())
+}
+
 // ---------------------------------------------------------------- directory reading
 
 unsafe extern "C" {

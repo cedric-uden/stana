@@ -1,5 +1,6 @@
 //! Everything that differs per operating system. Each platform module provides
-//! `list_volumes`, `Scope`, `prepare_thread`, `has_full_access` and `open_access_settings`.
+//! `list_volumes`, `Scope`, `prepare_thread`, `trash`, `open_trash`, `has_full_access` and
+//! `open_access_settings`.
 
 use serde::Serialize;
 
