@@ -1,5 +1,6 @@
 import { Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { inTurn } from "./menuQueue";
 import { MAC, type Command } from "./system";
 
 /** What the menu bar can start, and whether it makes sense right now. */
@@ -66,18 +67,18 @@ async function build() {
   await bar.setAsAppMenu();
 }
 
-const ready = MAC ? build() : null;
-ready?.catch(console.error);
+if (MAC) inTurn(build).catch(console.error);
 
-async function enable(available: Available) {
-  await ready;
-  for (const [command, made] of items) {
-    const now = available[command] ?? false;
-    if (enabled.get(command) === now) continue;
-    enabled.set(command, now);
-    await made.setEnabled(now);
-  }
-}
+/** In one go, so that an earlier state never overwrites a later one. */
+const enable = (available: Available) =>
+  inTurn(async () => {
+    for (const [command, made] of items) {
+      const now = available[command] ?? false;
+      if (enabled.get(command) === now) continue;
+      enabled.set(command, now);
+      await made.setEnabled(now);
+    }
+  });
 
 /** Connects the menu bar on macOS while the calling component is shown. */
 export function useMenuBar(available: Available, perform: (command: Command) => void) {

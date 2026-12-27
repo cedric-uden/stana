@@ -1,5 +1,6 @@
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
 import type { Match } from "./api";
+import { inTurn } from "./menuQueue";
 import { FILE_MANAGER, MAC } from "./system";
 
 export interface Actions {
@@ -39,9 +40,12 @@ export async function showMenu(item: Match, picked: boolean, blocked: boolean, a
       action: actions.pick,
     },
   ];
-  const menu = await Menu.new({ items });
-  // Only now, because a chosen action can still arrive after its menu has closed.
-  await last?.close();
-  last = menu;
-  await menu.popup();
+  await inTurn(async () => {
+    const menu = await Menu.new({ items });
+    // Only now, because a chosen action can still arrive after its menu has closed.
+    await last?.close();
+    last = menu;
+    // Ends when the menu closes.
+    await menu.popup();
+  });
 }
