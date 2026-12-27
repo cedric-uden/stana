@@ -4,7 +4,7 @@ pub mod scan;
 mod trash_bin;
 pub mod tree;
 
-use platform::Volume;
+use platform::{Preview, Volume};
 use scan::Progress;
 use serde::Serialize;
 use std::path::Path;
@@ -93,6 +93,18 @@ async fn reveal(id: u32, state: State<'_, AppState>) -> Result<(), String> {
     tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string())
 }
 
+/// Not async, because Quick Look only works on the main thread.
+#[tauri::command]
+fn quick_look(
+    id: Option<u32>,
+    action: Preview,
+    window: tauri::WebviewWindow,
+    state: State<AppState>,
+) -> Result<bool, String> {
+    let path = id.map(|id| state.read(|tree| tree.path(id))).transpose()?;
+    platform::quick_look(&window, path, action)
+}
+
 /// Moves reviewed items to the trash. Nothing is ever deleted permanently here.
 #[tauri::command]
 async fn move_to_trash(items: Vec<Request>, state: State<'_, AppState>) -> Result<TrashReport, String> {
@@ -130,6 +142,7 @@ pub fn run() {
             cancel_scan,
             get_view,
             reveal,
+            quick_look,
             move_to_trash,
             open_trash,
             has_full_access,

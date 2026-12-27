@@ -412,6 +412,10 @@ li.hovered {
   background: var(--hover);
 }
 
+li.selected {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
 li button,
 li button:hover:enabled {
   border: 0;
@@ -430,8 +434,9 @@ li button:hover:enabled {
   font-variant-numeric: tabular-nums;
 }
 
-.entry:disabled {
-  color: inherit;
+/* The whole row is highlighted instead. */
+.entry:focus-visible {
+  outline: none;
 }
 
 .entry .name {
@@ -462,13 +467,13 @@ li button:hover:enabled {
   opacity: 0;
 }
 
-li:hover :is(.reveal, .pick),
+li:is(:hover, .selected) :is(.reveal, .pick),
 :is(.reveal, .pick):focus-visible,
 .pick[aria-pressed="true"] {
   opacity: 1;
 }
 
-li:hover .pick:disabled {
+li:is(:hover, .selected) .pick:disabled {
   opacity: 0.45;
 }
 

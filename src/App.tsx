@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as api from "./api";
 import type { Child, Progress, Summary, View, Volume } from "./api";
 import { bytes, count, percent } from "./format";
 import { palettes, type Palette } from "./palette";
 import Review, { toggle, toPick, total, type Pick } from "./Review";
 import Sunburst from "./Sunburst";
-import { commandFor, FILE_MANAGER, MAC, TRASH } from "./system";
+import { commandFor, FILE_MANAGER, KEYS, MAC, TRASH, type Command } from "./system";
 import Toolbar from "./Toolbar";
 
 type Screen =
@@ -239,6 +239,10 @@ interface ResultProps {
 function Result(props: ResultProps) {
   const { volume, summary, view, trail, palette, onOpen, onStep, onError, onRescan, onDisks } = props;
   const [hovered, setHovered] = useState<number | null>(null);
+  /** The list entry the keyboard acts on. */
+  const [selected, setSelected] = useState<number | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const shown = useRef(view);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [reviewing, setReviewing] = useState(false);
   const [trashed, setTrashed] = useState(0);
@@ -249,16 +253,97 @@ function Result(props: ResultProps) {
 
   useEffect(() => setHovered(null), [view]);
 
+  // Select the folder we came out of, or stay on the same entry when only its folder changed.
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = view;
+    setSelected((id) => {
+      const known = [...before.path.map((c) => c.id), ...(before.id === view.id ? [id] : [])];
+      return view.children.find((c) => known.includes(c.id))?.id ?? null;
+    });
+  }, [view]);
+
+  // The selected entry has the real focus, so screen readers follow along.
+  useEffect(() => {
+    if (selected === null) return;
+    list.current!.querySelector<HTMLElement>(`[data-id="${selected}"]`)?.focus();
+    if (MAC) api.quickLook("update", selected).catch(onError);
+  }, [selected, onError]);
+
+  // The preview must not outlive the scan it belongs to.
+  useEffect(() => {
+    if (MAC) return () => void api.quickLook("close").catch(onError);
+  }, [onError]);
+
+  /** The picked folder that already covers this view, if any. */
+  const covered = picks.find((p) => view.path.some((c) => c.id === p.id));
+
+  /** Why a child cannot be picked, if so. */
+  const blocked = (child: Child) =>
+    child.protected
+      ? "Protected, because the system or your account needs it"
+      : covered && `Already included with ${covered.name}`;
+
+  /** Returns false to leave the key press to the browser. */
+  function perform(command: Command, e: KeyboardEvent): boolean {
+    const index = view.children.findIndex((c) => c.id === selected);
+    const child = view.children[index];
+    const last = view.children.length - 1;
+    const select = (i: number) => {
+      setHovered(null);
+      if (last >= 0) setSelected(view.children[Math.min(last, Math.max(0, i))].id);
+    };
+    switch (command) {
+      case "up":
+        goUp();
+        return true;
+      case "leave":
+        if (MAC) api.quickLook("close").then((wasOpen) => wasOpen || goUp(), onError);
+        else goUp();
+        return true;
+      case "back":
+        onStep(-1);
+        return true;
+      case "forward":
+        onStep(1);
+        return true;
+      case "rescan":
+        if (!e.repeat) onRescan();
+        return true;
+      case "next":
+        select(index + 1);
+        return true;
+      case "previous":
+        select(index < 0 ? last : index - 1);
+        return true;
+      case "first":
+        select(0);
+        return true;
+      case "last":
+        select(last);
+        return true;
+    }
+    // The rest acts on the selected entry, unless another button has the focus.
+    const button = document.activeElement?.closest("button");
+    if (!child || (button && !button.matches(".entry"))) return false;
+    if (e.repeat) return true;
+    if (command === "open" && child.isDir) onOpen(child.id);
+    if (command === "preview") api.quickLook("toggle", child.id).catch(onError);
+    if (command === "pick" && !blocked(child)) setPicks(toggle(picks, toPick(child, view)));
+    return true;
+  }
+
+  // Always the latest, so the listeners below need not be replaced on every change.
+  const onCommand = useRef(perform);
+  useLayoutEffect(() => {
+    onCommand.current = perform;
+  });
+
   useEffect(() => {
     if (reviewing) return;
     const onKey = (e: KeyboardEvent) => {
       const command = commandFor(e);
-      if (!command) return;
-      e.preventDefault();
-      if (command === "up") goUp();
-      else if (command === "back") onStep(-1);
-      else if (command === "forward") onStep(1);
-      else if (!e.repeat) onRescan();
+      if (command && onCommand.current(command, e)) e.preventDefault();
     };
     // The side buttons of a mouse.
     const onMouse = (e: MouseEvent) => {
@@ -272,10 +357,7 @@ function Result(props: ResultProps) {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mouseup", onMouse);
     };
-  }, [goUp, onStep, onRescan, reviewing]);
-
-  /** The picked folder that already covers this view, if any. */
-  const covered = picks.find((p) => view.path.some((c) => c.id === p.id));
+  }, [onStep, reviewing]);
 
   function unpick(pick: Pick) {
     const rest = picks.filter((p) => p.id !== pick.id);
@@ -312,7 +394,7 @@ function Result(props: ResultProps) {
         onRescan={onRescan}
         onDisks={onDisks}
       />
-      <Sunburst view={view} palette={palette} hovered={hovered} onHover={setHovered} onOpen={onOpen} onUp={goUp} />
+      <Sunburst view={view} palette={palette} hovered={hovered ?? selected} onHover={setHovered} onOpen={onOpen} onUp={goUp} />
       <aside>
         <h2>
           {view.path.at(-1)!.name}
@@ -321,15 +403,20 @@ function Result(props: ResultProps) {
           </span>
         </h2>
         {view.children.length === 0 && view.unlistedCount === 0 && <p className="muted">Nothing readable in here.</p>}
-        <ul key={view.id}>
+        <ul key={view.id} ref={list}>
           {view.children.map((c) => (
             <li
               key={c.id}
-              className={c.id === hovered ? "hovered" : undefined}
+              className={c.id === selected ? "selected" : c.id === hovered ? "hovered" : undefined}
               onMouseEnter={() => setHovered(c.id)}
               onMouseLeave={() => setHovered(null)}
             >
-              <button className="entry" disabled={!c.isDir} onClick={() => onOpen(c.id)}>
+              <button
+                className="entry"
+                data-id={c.id}
+                aria-current={c.id === selected || undefined}
+                onClick={() => (c.isDir ? onOpen(c.id) : setSelected(c.id))}
+              >
                 <span className="swatch" style={{ background: palette.fill(c.branch, 0).base }} />
                 <span className="name" title={c.name}>
                   {c.name}
@@ -351,7 +438,7 @@ function Result(props: ResultProps) {
               <PickButton
                 child={c}
                 picked={picks.some((p) => p.id === c.id)}
-                coveredBy={covered?.name}
+                blocked={blocked(c)}
                 onToggle={() => setPicks(toggle(picks, toPick(c, view)))}
               />
             </li>
@@ -405,20 +492,17 @@ function Result(props: ResultProps) {
 interface PickButtonProps {
   child: Child;
   picked: boolean;
-  coveredBy: string | undefined;
+  blocked: string | undefined;
   onToggle(): void;
 }
 
-function PickButton({ child, picked, coveredBy, onToggle }: PickButtonProps) {
-  const blocked = child.protected
-    ? "Protected, because the system or your account needs it"
-    : coveredBy && `Already included with ${coveredBy}`;
+function PickButton({ child, picked, blocked, onToggle }: PickButtonProps) {
   return (
     <button
       className="pick"
       aria-pressed={picked}
       disabled={Boolean(blocked)}
-      title={blocked || (picked ? "Don't remove" : "Pick for removal")}
+      title={blocked || `${picked ? "Don't remove" : "Pick for removal"} (${KEYS.pick})`}
       aria-label={`Pick ${child.name} for removal`}
       onClick={onToggle}
     >

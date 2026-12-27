@@ -9,25 +9,51 @@ export const FILE_MANAGER = windows ? "Explorer" : "Finder";
 export const TRASH = windows ? "Recycle Bin" : "Trash";
 
 export const KEYS = MAC
-  ? { back: "⌘←", forward: "⌘→", up: "⌘↑", rescan: "⌘R" }
-  : { back: "Alt+←", forward: "Alt+→", up: "Alt+↑", rescan: "Ctrl+R" };
+  ? { back: "⌘←", forward: "⌘→", up: "⌘↑", rescan: "⌘R", pick: "⌘⌫" }
+  : { back: "Alt+←", forward: "Alt+→", up: "Alt+↑", rescan: "Ctrl+R", pick: "Delete" };
 
-export type Command = "back" | "forward" | "up" | "rescan";
+export type Command =
+  | "back"
+  | "forward"
+  | "up"
+  | "leave"
+  | "rescan"
+  | "next"
+  | "previous"
+  | "first"
+  | "last"
+  | "open"
+  | "preview"
+  | "pick";
 
-const ARROWS: Record<string, Command> = { ArrowLeft: "back", ArrowRight: "forward", ArrowUp: "up" };
+const PLAIN: Record<string, Command> = {
+  Escape: "leave",
+  Backspace: "up",
+  ArrowDown: "next",
+  ArrowUp: "previous",
+  Home: "first",
+  End: "last",
+  Enter: "open",
+  ...(MAC ? { " ": "preview" } : { Delete: "pick" }),
+};
+
+/** With the key that navigates: Command on macOS, Alt on Windows. */
+const GO: Record<string, Command> = {
+  ArrowLeft: "back",
+  ArrowRight: "forward",
+  ArrowUp: "up",
+  ArrowDown: "open",
+  // Finder's own keys. The brackets need Option on some keyboard layouts.
+  ...(MAC && { "[": "back", "]": "forward", Backspace: "pick" }),
+};
 
 /** The command a key press stands for on this system, if any. */
 export function commandFor(e: KeyboardEvent): Command | undefined {
   if (e.shiftKey) return;
-  const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
-  if (plain) return e.key === "Escape" || e.key === "Backspace" ? "up" : undefined;
-  const main = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.altKey;
-  if (main && !e.altKey && e.key.toLowerCase() === "r") return "rescan";
-  // Finder's own keys. The bracket needs Option on some keyboard layouts.
-  if (MAC && main && e.key === "[") return "back";
-  if (MAC && main && e.key === "]") return "forward";
-  const go = MAC ? main && !e.altKey : e.altKey && !e.ctrlKey && !e.metaKey;
-  return go ? ARROWS[e.key] : undefined;
+  const held = [e.metaKey && "meta", e.ctrlKey && "ctrl", e.altKey && "alt"].filter(Boolean).join("+");
+  if (!held) return PLAIN[e.key];
+  if (held === (MAC ? "meta" : "ctrl") && e.key.toLowerCase() === "r") return "rescan";
+  if (held === (MAC ? "meta" : "alt")) return GO[e.key];
 }
 
 /** Lets the styles make room for the window buttons, which macOS hides in full screen. */

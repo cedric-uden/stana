@@ -68,6 +68,9 @@ export const listVolumes = () => invoke<Volume[]>("list_volumes");
 export const cancelScan = () => invoke<void>("cancel_scan");
 export const getView = (id: number) => invoke<View>("get_view", { id });
 export const reveal = (id: number) => invoke<void>("reveal", { id });
+/** Previews an item with Quick Look, on macOS only. Closing returns whether it was open. */
+export const quickLook = (action: "toggle" | "update" | "close", id: number | null = null) =>
+  invoke<boolean>("quick_look", { id, action });
 export const moveToTrash = (items: { id: number; path: string }[]) =>
   invoke<TrashReport>("move_to_trash", { items: items.map(({ id, path }) => ({ id, path })) });
 export const openTrash = () => invoke<void>("open_trash");
